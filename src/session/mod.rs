@@ -11,7 +11,9 @@ pub use settings::*;
 use crate::application::Application;
 use crate::core::dictionary::DataDictionary;
 use crate::core::message::{self, Message};
-use crate::errors::{BusinessMsgReject, InboundMsgError, SendError, SessionRejectError};
+use crate::errors::{
+    BusinessMsgReject, InboundMsgError, RejectLogon, SendError, SessionRejectError,
+};
 use crate::session::schedule::SessionSchedule;
 use getset::{CopyGetters, Getters, Setters};
 use log::{error, info, warn};
@@ -511,8 +513,8 @@ impl Session {
     }
 
     // Handles inbound Logon (MsgType=A). Guards: must be active and in session time.
-    // Resets seq nums if ResetSeqNumFlag=Y, verifies, notifies app, and
-    // acceptors respond with their own Logon.
+    // Resets seq nums if ResetSeqNumFlag=Y, verifies, adopts the initiator's HeartBtInt
+    // (acceptor), notifies app, and acceptors respond with their own Logon.
     fn next_logon(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         if !self.is_active {
             return Err(InboundMsgError::InvalidStateForMsgType {
@@ -542,6 +544,13 @@ impl Session {
         self.state.reset_received = reset_requested;
         self.verify_msg(msg)?;
         self.verify_seq_number(msg)?;
+        // Acceptor adopts the initiator's HeartBtInt (FIX: one value, set by the
+        // initiator). u32 rejects negative / oversized values; checked before the app.
+        if !self.state.is_initiator {
+            self.state.heartbeat_interval = msg
+                .get_body_field::<u32>(108)
+                .map_err(|_| RejectLogon::new("HeartBtInt (108) must not be negative"))?;
+        }
         self.app.on_admin_msg_received(&self.id, msg)?;
         self.state.logon_received = true;
         info!("{} event: Logon received", self.id);
@@ -631,6 +640,10 @@ impl Session {
         }
 
         // logged on, in session time — heartbeat management
+        // HeartBtInt 0 = no heartbeats (as QFJ): skip heartbeat / test request / timeout.
+        if self.state.heartbeat_interval == 0 {
+            return;
+        }
         if self.state.is_timed_out(now) {
             self.disconnect();
         } else if self.state.is_test_request_needed(now) {
@@ -934,6 +947,10 @@ mod session_tests {
         assert!(!session.valid_logon_state("D"));
     }
 
+    // A Logon (35=A) also gets the body fields a real one always carries —
+    // EncryptMethod(98) and HeartBtInt(108), both dictionary-required, so the parser
+    // never hands the session a Logon without them. 108=30, the session default, so
+    // tests that don't care about the interval see no change from adopting it.
     fn make_msg(msg_type: &str, sender: &str, target: &str, seq_num: u32) -> Message {
         let mut msg = Message::new();
         msg.set_header_field(8, "FIX.4.3");
@@ -941,6 +958,10 @@ mod session_tests {
         msg.set_header_field(49, sender);
         msg.set_header_field(56, target);
         msg.set_header_field(34, seq_num.to_string());
+        if msg_type == "A" {
+            msg.set_body_field(98, "0");
+            msg.set_body_field(108, "30");
+        }
         msg
     }
 
@@ -1041,6 +1062,114 @@ mod session_tests {
         session.next_logon(&mut msg).unwrap();
 
         assert!(mock_state.sent().is_empty());
+    }
+
+    // --- HeartBtInt(108) on Logon ---
+    //
+    // FIX 4.3 VOL-2: HeartBtInt is "specified by the Logon initiator and echoed back by
+    // the Logon acceptor ... the same HeartBtInt value is used by both sides". So an
+    // acceptor adopts the initiator's 108 — for its reply and its own timers — while an
+    // initiator keeps the value it sent. A missing or non-INT 108 never gets here (the
+    // parser rejects it); a negative or out-of-range INT does, and rejects the logon.
+    // Each acceptor test starts from interval 5 (a "configured" value) and logs on with
+    // a different one, so adopting vs. keeping can't pass by coincidence.
+
+    // A Logon (as the counterparty sends it) with HeartBtInt(108) set to `hb`.
+    fn logon_with_heart_bt_int(hb: &str) -> Message {
+        let mut msg = make_msg("A", "TARGET", "SENDER", 1);
+        msg.set_body_field(108, hb);
+        msg
+    }
+
+    // The acceptor takes the initiator's interval and echoes it in its confirming Logon.
+    #[test]
+    fn test_acceptor_adopts_and_echoes_initiators_heart_bt_int() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+        session.state.heartbeat_interval = 5;
+
+        let flow = session.next_message(logon_with_heart_bt_int("60"));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(session.state.heartbeat_interval, 60);
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "A"));
+        assert!(sent_message_contains(&sent[0], 108, "60"));
+    }
+
+    // The adopted interval drives the acceptor's own timers: 10s of silence is past the
+    // configured 5 (heartbeat / test request due) but well inside the initiator's 60.
+    // This is the live symptom (2026-11-21, Banzai 108=30 vs fix-rs 5): a TestRequest
+    // every ~7s because each side timed out on a different interval.
+    #[test]
+    fn test_acceptor_timers_use_adopted_heart_bt_int() {
+        let (mut session, _) = make_session();
+        session.is_active = true;
+        session.state.heartbeat_interval = 5;
+        session.next_message(logon_with_heart_bt_int("60"));
+
+        let quiet_send = session.state.last_sent_time + Duration::from_secs(10);
+        let quiet_recv = session.state.last_received_time + Duration::from_secs(10);
+        assert!(!session.state.is_heartbeat_needed(quiet_send));
+        assert!(!session.state.is_test_request_needed(quiet_recv));
+        // ...and still due at the adopted interval.
+        let at_interval = session.state.last_sent_time + Duration::from_secs(60);
+        assert!(session.state.is_heartbeat_needed(at_interval));
+    }
+
+    // 0 is a valid HeartBtInt (no heartbeats); it's adopted and echoed like any other.
+    #[test]
+    fn test_acceptor_adopts_zero_heart_bt_int() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+        session.state.heartbeat_interval = 5;
+
+        assert_eq!(session.next_message(logon_with_heart_bt_int("0")), ControlFlow::Continue(()));
+        assert_eq!(session.state.heartbeat_interval, 0);
+        assert!(sent_message_contains(&mock_state.sent()[0], 108, "0"));
+    }
+
+    // A HeartBtInt that's a valid FIX INT but not a valid interval rejects the logon:
+    // negative (QFJ: "HeartBtInt must not be negative"), and one past u32::MAX (parses as
+    // the parser's i64, doesn't fit the session's u32). Same outcome as an app veto:
+    // Logout(35=5) with a Text(58) reason, disconnect, no confirming Logon, the logon
+    // never completes and the configured interval is untouched. Rejected before the app
+    // callback, so the application never sees the Logon.
+    #[test]
+    fn test_acceptor_rejects_invalid_heart_bt_int() {
+        for hb in ["-30", "4294967296"] {
+            let (mut session, mock_state, app) = make_session_spy();
+            session.is_active = true;
+            session.state.heartbeat_interval = 5;
+
+            let flow = session.next_message(logon_with_heart_bt_int(hb));
+
+            assert_eq!(flow, ControlFlow::Break(()), "108={hb}");
+            assert!(mock_state.is_disconnected(), "108={hb}");
+            let sent = mock_state.sent();
+            assert_eq!(sent.len(), 1, "108={hb}: only a Logout goes out");
+            assert!(sent_message_contains(&sent[0], 35, "5"), "108={hb}");
+            assert!(sent[0].contains("\x0158="), "108={hb}: Logout carries a reason");
+            assert!(!session.state.logon_received, "108={hb}: logon never completes");
+            // Engine checks run before the app: it never saw (let alone approved) the Logon.
+            assert!(!app.calls().contains(&"from_admin".to_string()), "108={hb}");
+            assert!(!app.calls().contains(&"on_logon".to_string()), "108={hb}");
+            assert_eq!(session.state.heartbeat_interval, 5, "108={hb}");
+        }
+    }
+
+    // The initiator chose the interval when it sent its Logon; the acceptor's echo
+    // doesn't change it, even if it disagrees.
+    #[test]
+    fn test_initiator_keeps_its_own_heart_bt_int() {
+        let (mut session, _) = make_initiator_session();
+        session.is_active = true;
+        session.state.heartbeat_interval = 5;
+
+        session.next_logon(&mut logon_with_heart_bt_int("60")).unwrap();
+
+        assert_eq!(session.state.heartbeat_interval, 5);
     }
 
     #[test]
@@ -2345,6 +2474,53 @@ mod session_tests {
 
         assert!(mock_state.sent().is_empty());
         assert!(!mock_state.is_disconnected());
+    }
+
+    // --- next_tick tests: HeartBtInt 0 (no heartbeats) ---
+
+    // Interval 0 turns heartbeat management off. Everything is as stale as it gets —
+    // an hour since anything was sent or received, two TestRequests already out —
+    // which with any other interval would disconnect; with 0 nothing happens at all.
+    #[test]
+    fn test_next_tick_zero_interval_skips_heartbeat_management() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.state.heartbeat_interval = 0;
+        session.state.last_sent_time = Instant::now() - Duration::from_secs(3600);
+        session.state.last_received_time = Instant::now() - Duration::from_secs(3600);
+        session.state.test_request_counter = 2;
+
+        session.next_tick();
+
+        assert!(mock_state.sent().is_empty(), "no Heartbeat / TestRequest");
+        assert!(!mock_state.is_disconnected(), "no heartbeat timeout");
+    }
+
+    // Interval 0 only switches off heartbeats: the end-of-session Logout still goes out.
+    #[test]
+    fn test_next_tick_zero_interval_still_logs_out_at_session_end() {
+        let (mut session, mock_state) = make_session_with_schedule(false, expired_schedule());
+        session.is_active = true;
+        session.state.logon_received = true;
+        session.state.heartbeat_interval = 0;
+
+        session.next_tick();
+
+        assert!(session.state.logout_sent);
+        assert!(sent_message_contains(&mock_state.sent()[0], 35, "5"));
+    }
+
+    // ...and an initiator still gives up on a Logon that was never answered.
+    #[test]
+    fn test_next_tick_zero_interval_still_times_out_logon() {
+        let (mut session, mock_state) = make_initiator_session();
+        session.is_active = true;
+        session.state.heartbeat_interval = 0;
+        session.state.logon_sent = true;
+        session.state.last_sent_time = Instant::now() - Duration::from_secs(15);
+
+        session.next_tick();
+
+        assert!(mock_state.is_disconnected());
     }
 
     // --- disconnect tests ---
