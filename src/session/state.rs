@@ -16,10 +16,6 @@ pub(crate) struct SessionState {
     pub(crate) last_sent_time: Instant,
     pub(crate) last_received_time: Instant,
     pub(crate) test_request_counter: u32,
-    // Sequence number we will stamp on the next outbound message.
-    pub(crate) next_sender_msg_seq_num: u32,
-    // Sequence number we expect on the next inbound message from the counterparty.
-    pub(crate) next_target_msg_seq_num: u32,
 }
 
 impl SessionState {
@@ -36,8 +32,6 @@ impl SessionState {
             last_sent_time: instant_now,
             last_received_time: instant_now,
             test_request_counter: 0,
-            next_sender_msg_seq_num: 1,
-            next_target_msg_seq_num: 1,
         }
     }
 
@@ -78,15 +72,9 @@ impl SessionState {
             && instant_now.duration_since(self.last_sent_time) > LOGOUT_TIMEOUT_THRESHOLD
     }
 
-    pub(crate) fn incr_next_sender_msg_seq_num(&mut self) {
-        self.next_sender_msg_seq_num += 1;
-    }
-
-    pub(crate) fn incr_next_target_msg_seq_num(&mut self) {
-        self.next_target_msg_seq_num += 1;
-    }
-
-    // Clears all session-level flags and resets sequence numbers to 1.
+    // Clears connection state: logon/logout/reset flags, the TestRequest counter,
+    // and the send/receive timers. Sequence numbers are NOT here — they live in the
+    // MessageStore (D2a); Session::reset_session resets both together.
     // Preserves config fields (heartbeat_interval, is_initiator).
     pub(crate) fn reset(&mut self, instant_now: Instant) {
         self.logon_sent = false;
@@ -96,8 +84,6 @@ impl SessionState {
         self.reset_sent = false;
         self.reset_received = false;
         self.test_request_counter = 0;
-        self.next_sender_msg_seq_num = 1;
-        self.next_target_msg_seq_num = 1;
         self.last_sent_time = instant_now;
         self.last_received_time = instant_now;
     }
@@ -126,8 +112,6 @@ mod session_state_tests {
         assert!(!state.is_initiator);
         assert_eq!(state.heartbeat_interval, 30);
         assert_eq!(state.test_request_counter, 0);
-        assert_eq!(state.next_sender_msg_seq_num, 1);
-        assert_eq!(state.next_target_msg_seq_num, 1);
     }
 
     #[test]
@@ -205,20 +189,6 @@ mod session_state_tests {
     }
 
     #[test]
-    fn test_incr_seq_nums() {
-        let (mut state, _) = make_state(30);
-        assert_eq!(state.next_sender_msg_seq_num, 1);
-        assert_eq!(state.next_target_msg_seq_num, 1);
-
-        state.incr_next_sender_msg_seq_num();
-        state.incr_next_sender_msg_seq_num();
-        assert_eq!(state.next_sender_msg_seq_num, 3);
-
-        state.incr_next_target_msg_seq_num();
-        assert_eq!(state.next_target_msg_seq_num, 2);
-    }
-
-    #[test]
     fn test_reset_clears_state_but_preserves_config() {
         let (mut state, now) = make_state(30);
 
@@ -230,8 +200,6 @@ mod session_state_tests {
         state.reset_sent = true;
         state.reset_received = true;
         state.test_request_counter = 5;
-        state.next_sender_msg_seq_num = 42;
-        state.next_target_msg_seq_num = 37;
 
         let reset_time = now + Duration::from_secs(100);
         state.reset(reset_time);
@@ -243,8 +211,6 @@ mod session_state_tests {
         assert!(!state.reset_sent);
         assert!(!state.reset_received);
         assert_eq!(state.test_request_counter, 0);
-        assert_eq!(state.next_sender_msg_seq_num, 1);
-        assert_eq!(state.next_target_msg_seq_num, 1);
         assert_eq!(state.last_sent_time, reset_time);
         assert_eq!(state.last_received_time, reset_time);
 

@@ -8,6 +8,7 @@ pub(crate) mod state;
 pub use id::*;
 pub use settings::*;
 
+use crate::MessageStore;
 use crate::application::Application;
 use crate::core::dictionary::DataDictionary;
 use crate::core::message::{self, Message};
@@ -15,6 +16,7 @@ use crate::errors::{
     BusinessMsgReject, InboundMsgError, RejectLogon, SendError, SessionRejectError,
 };
 use crate::session::schedule::SessionSchedule;
+use chrono::Utc;
 use getset::{CopyGetters, Getters, Setters};
 use log::{error, info, warn};
 use state::SessionState;
@@ -29,7 +31,7 @@ pub struct Session {
     id: SessionId,
     #[getset(get_copy = "pub")]
     is_active: bool,
-    // Config flags that control *when* Session calls state.reset() —
+    // Config flags that control *when* Session calls reset_session() —
     // kept here (not in SessionState) because they're policy decisions,
     // not mutable runtime state.
     #[getset(get_copy = "pub")]
@@ -53,6 +55,7 @@ pub struct Session {
     app: Box<dyn Application>,
     #[getset(get = "pub")]
     reconnect_interval: Option<u16>,
+    msg_store: Box<dyn MessageStore>,
 }
 
 fn is_admin_msg_type(msg_type: &str) -> bool {
@@ -68,6 +71,7 @@ impl Session {
         dictionary: DataDictionary,
         app: Box<dyn Application>,
         reconnect_interval: Option<u16>,
+        store_impl: Box<dyn MessageStore>,
     ) -> Self {
         Self {
             id,
@@ -81,6 +85,7 @@ impl Session {
             data_dict: Arc::new(dictionary),
             app,
             reconnect_interval,
+            msg_store: store_impl,
         }
     }
 
@@ -94,6 +99,17 @@ impl Session {
             return matches!(msg_type, "5" | "4");
         }
         true
+    }
+
+    // The single reset point (the reset_on_* call sites and ResetSeqNumFlag all come
+    // here): clears connection state (SessionState) and the store — seq numbers back
+    // to 1, sent messages dropped, creation time = now. Two clocks on purpose:
+    // `now` (monotonic Instant) drives the heartbeat timers; the store's creation
+    // time is wall-clock UTC because 9.11 compares it against the session schedule.
+    fn reset_session(&mut self, now: Instant) {
+        self.state.reset(now);
+        // TODO(9.3): a store error is session-fatal (Logout + disconnect), not a panic.
+        self.msg_store.reset(Utc::now()).expect("store: reset failed");
     }
 
     /*****************************************************/
@@ -117,9 +133,9 @@ impl Session {
             // Disjoint-field borrow: &mut self.app alongside &self.id is fine — the
             // compiler sees they don't overlap. No app parameter needed.
             self.app.on_logout(&self.id);
-            // Seq num reset goes last — flags and on_logout must fire regardless.
+            // Reset goes last — flags and on_logout must fire regardless.
             if self.reset_on_disconnect {
-                self.state.reset(Instant::now());
+                self.reset_session(Instant::now());
             }
         }
         self.responder = None;
@@ -175,7 +191,8 @@ impl Session {
     // in generate_reject, which stays a pure outbound builder like its siblings.
     pub(crate) fn reject_message(&mut self, seq_num: u32, reason: SessionRejectError) {
         self.generate_reject(seq_num, reason);
-        self.state.incr_next_target_msg_seq_num();
+        // TODO(9.4): store error → InboundMsgError::Store (Logout + disconnect).
+        self.msg_store.incr_next_target().expect("store: incr_next_target failed");
     }
 
     // Timer-driven outbound seam for messages the app sends on its own
@@ -213,7 +230,7 @@ impl Session {
             msg.set_header_field(143, target_locid);
         }
         msg.set_sending_time();
-        msg.set_header_field(34, self.state.next_sender_msg_seq_num.to_string());
+        msg.set_header_field(34, self.msg_store.next_sender().to_string());
     }
 
     // Finalizes (body length, checksum) and pushes the message through the Responder.
@@ -223,7 +240,8 @@ impl Session {
         let wire = msg.to_string();
         info!("{} outgoing: {}", self.id, message::wire_display(&wire));
         self.responder.as_ref().unwrap().send(&wire);
-        self.state.incr_next_sender_msg_seq_num();
+        // TODO(9.3): persist-then-send via set_and_incr_next_sender; error → SendError::Store.
+        self.msg_store.incr_next_sender().expect("store: incr_next_sender failed");
         self.state.last_sent_time = Instant::now();
     }
 
@@ -394,19 +412,18 @@ impl Session {
         let incoming_seq_num = msg
             .get_header_field::<u32>(34)
             .map_err(|_| InboundMsgError::MissingHeaderField { tag: 34 })?;
-        if incoming_seq_num > self.state.next_target_msg_seq_num {
-            warn!(
-                "message seq num {} exceeds expected {}",
-                incoming_seq_num, self.state.next_target_msg_seq_num
-            );
+        let expected = self.msg_store.next_target();
+        if incoming_seq_num > expected {
+            warn!("message seq num {} exceeds expected {}", incoming_seq_num, expected);
         }
-        if incoming_seq_num < self.state.next_target_msg_seq_num {
+        if incoming_seq_num < expected {
             return Err(InboundMsgError::SeqNumTooLow {
                 received: incoming_seq_num,
-                expected: self.state.next_target_msg_seq_num,
+                expected,
             });
         }
-        self.state.incr_next_target_msg_seq_num();
+        // TODO(9.4): advance after processing (D2b); store error → InboundMsgError::Store.
+        self.msg_store.incr_next_target().expect("store: incr_next_target failed");
         Ok(())
     }
 
@@ -537,9 +554,9 @@ impl Session {
         let need_reset = (self.reset_on_logon && !self.state.is_initiator)
             || (reset_requested && !self.state.reset_sent);
         if need_reset {
-            self.state.reset(Instant::now());
+            self.reset_session(Instant::now());
         }
-        // Set deterministically (not just on true): reset() above clears it, and a
+        // Set deterministically (not just on true): reset_session() above clears it, and a
         // stale value from a prior connection must not make an acceptor echo 141=Y.
         self.state.reset_received = reset_requested;
         self.verify_msg(msg)?;
@@ -592,7 +609,7 @@ impl Session {
         self.disconnect();
         // After disconnect so the logout response uses the correct seq num.
         if self.reset_on_logout {
-            self.state.reset(Instant::now());
+            self.reset_session(Instant::now());
         }
         Ok(())
     }
@@ -617,7 +634,7 @@ impl Session {
                 // rewind the sender seq we just used. reset_sent then tells
                 // generate_logon to stamp ResetSeqNumFlag(141=Y) so the peer resets too.
                 if self.reset_on_logon {
-                    self.state.reset(now);
+                    self.reset_session(now);
                     self.state.reset_sent = true;
                 }
                 self.generate_logon();
@@ -736,6 +753,12 @@ mod session_tests {
     use std::ops::ControlFlow;
     use std::sync::Mutex;
     use std::time::Duration;
+
+    // Every test session gets a fresh in-memory store (both seqs at 1). Tests set
+    // and read seq numbers through `session.msg_store` — the store owns them (D2a).
+    fn mem_store() -> Box<dyn MessageStore> {
+        Box::new(crate::MemoryStore::new(Utc::now()))
+    }
 
     // Shared state survives after Session drops the responder on disconnect,
     // so tests can still inspect sent messages and disconnect status.
@@ -876,7 +899,16 @@ mod session_tests {
         let dd = DataDictionary::default();
         let spy = AppSpy::new();
         let app = Box::new(TestApplication::new(spy.clone()));
-        let session = Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         (session, mock_state, spy)
     }
 
@@ -998,7 +1030,7 @@ mod session_tests {
     #[test]
     fn test_verify_seq_number_rejects_low_seq_num() {
         let (mut session, _) = make_session();
-        session.state.next_target_msg_seq_num = 5;
+        session.msg_store.set_next_target(5).unwrap();
         let msg = make_msg("D", "TARGET", "SENDER", 3);
         assert!(session.verify_seq_number(&msg).is_err());
     }
@@ -1013,11 +1045,11 @@ mod session_tests {
     #[test]
     fn test_verify_seq_number_increments_target_seq_num() {
         let (mut session, _) = make_session();
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_target(), 1);
 
         let msg = make_msg("D", "TARGET", "SENDER", 1);
         session.verify_seq_number(&msg).unwrap();
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     #[test]
@@ -1198,8 +1230,8 @@ mod session_tests {
     fn test_next_logon_resets_seq_nums_on_reset_flag() {
         let (mut session, _) = make_session();
         session.is_active = true;
-        session.state.next_target_msg_seq_num = 10;
-        session.state.next_sender_msg_seq_num = 15;
+        session.msg_store.set_next_target(10).unwrap();
+        session.msg_store.set_next_sender(15).unwrap();
 
         let mut msg = make_msg("A", "TARGET", "SENDER", 1);
         msg.set_body_field(141, "Y");
@@ -1219,8 +1251,8 @@ mod session_tests {
         session.is_active = true;
         session.reset_on_logon = true;
         // Pretend a prior session left non-1 sequence numbers.
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 10;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(10).unwrap();
 
         // Tick: resets to 1, sends Logon(35=A, 141=Y) at seq 1, advances sender to 2.
         session.next_tick();
@@ -1231,7 +1263,7 @@ mod session_tests {
         assert!(sent_message_contains(&sent[0], 35, "A"));
         assert!(sent_message_contains(&sent[0], 141, "Y"));
         assert!(sent_message_contains(&sent[0], 34, "1"));
-        assert_eq!(session.state.next_sender_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_sender(), 2);
 
         // Inbound Logon response carrying 141=Y at seq 1 — an acknowledgement, not a
         // trigger to reset again. Sender must stay at 2 (not rewind to 1).
@@ -1240,8 +1272,8 @@ mod session_tests {
         session.next_logon(&mut response).unwrap();
 
         assert!(session.state.logon_received);
-        assert_eq!(session.state.next_sender_msg_seq_num, 2, "sender seq must not rewind");
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_sender(), 2, "sender seq must not rewind");
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     // generate_logon stamps 141=Y only during a reset handshake — absent otherwise.
@@ -1261,15 +1293,15 @@ mod session_tests {
         let (mut session, mock_state) = make_session(); // is_initiator = false
         session.is_active = true;
         session.reset_on_logon = true;
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 10;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(10).unwrap();
 
         let mut msg = make_msg("A", "TARGET", "SENDER", 1); // no 141
         session.next_logon(&mut msg).unwrap();
 
         assert!(session.state.logon_received);
         // reset to 1, then the Logon response went out at seq 1 → sender advanced to 2.
-        assert_eq!(session.state.next_sender_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_sender(), 2);
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 1);
         assert!(!sent[0].contains("\x01141="), "no inbound 141 => no echo");
@@ -1280,7 +1312,7 @@ mod session_tests {
     fn test_acceptor_echoes_reset_flag_when_requested() {
         let (mut session, mock_state) = make_session();
         session.is_active = true;
-        session.state.next_target_msg_seq_num = 10;
+        session.msg_store.set_next_target(10).unwrap();
 
         let mut msg = make_msg("A", "TARGET", "SENDER", 1);
         msg.set_body_field(141, "Y");
@@ -1328,9 +1360,9 @@ mod session_tests {
     #[test]
     fn test_generate_logon_increments_seq_num() {
         let (mut session, _) = make_session();
-        assert_eq!(session.state.next_sender_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_sender(), 1);
         session.generate_logon();
-        assert_eq!(session.state.next_sender_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_sender(), 2);
     }
 
     // --- generate_reject / reject_message ---
@@ -1379,13 +1411,13 @@ mod session_tests {
         // generate_reject is a pure outbound builder: send_raw bumps the sender
         // seq, but it must NOT touch the target seq (that's reject_message's job).
         let (mut session, _) = make_session();
-        assert_eq!(session.state.next_sender_msg_seq_num, 1);
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_sender(), 1);
+        assert_eq!(session.msg_store.next_target(), 1);
 
         session.generate_reject(1, SessionRejectError::InvalidMessageType);
 
-        assert_eq!(session.state.next_sender_msg_seq_num, 2);
-        assert_eq!(session.state.next_target_msg_seq_num, 1); // unchanged
+        assert_eq!(session.msg_store.next_sender(), 2);
+        assert_eq!(session.msg_store.next_target(), 1); // unchanged
     }
 
     #[test]
@@ -1393,7 +1425,7 @@ mod session_tests {
         // reject_message = generate_reject + advance the target seq (the message
         // was received and consumed even though rejected).
         let (mut session, mock_state) = make_session();
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_target(), 1);
 
         session.reject_message(1, SessionRejectError::UndefinedTag { tag: 9999 });
 
@@ -1402,7 +1434,7 @@ mod session_tests {
         assert!(sent_message_contains(&sent[0], 35, "3"));
         assert!(sent_message_contains(&sent[0], 373, "3")); // UndefinedTag → 3
         assert!(sent_message_contains(&sent[0], 371, "9999")); // RefTagID
-        assert_eq!(session.state.next_target_msg_seq_num, 2); // advanced
+        assert_eq!(session.msg_store.next_target(), 2); // advanced
     }
 
     #[test]
@@ -1463,14 +1495,14 @@ mod session_tests {
     #[test]
     fn test_multiple_generates_increment_seq_nums() {
         let (mut session, mock_state) = make_session();
-        assert_eq!(session.state.next_sender_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_sender(), 1);
 
         session.generate_logon();
         session.generate_heartbeat(None);
         session.generate_test_request("T1");
         session.generate_logout(None);
 
-        assert_eq!(session.state.next_sender_msg_seq_num, 5);
+        assert_eq!(session.msg_store.next_sender(), 5);
 
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 4);
@@ -1499,11 +1531,11 @@ mod session_tests {
     #[test]
     fn test_next_heartbeat_increments_target_seq_num() {
         let (mut session, _) = make_logged_on_session();
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_target(), 1);
 
         let mut msg = make_msg("0", "TARGET", "SENDER", 1);
         session.next_heartbeat(&mut msg).unwrap();
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     #[test]
@@ -1562,7 +1594,7 @@ mod session_tests {
 
         let mut msg = make_msg("1", "TARGET", "SENDER", 1);
         session.next_test_request(&mut msg).unwrap();
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     // --- next_logout tests ---
@@ -1643,7 +1675,7 @@ mod session_tests {
 
         let msg = make_msg("D", "TARGET", "SENDER", 1);
         assert_eq!(session.next_message(msg), ControlFlow::Continue(()));
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     // --- 7.3c: next_message classify + act (ControlFlow) ---
@@ -1723,7 +1755,7 @@ mod session_tests {
         assert!(sent_message_contains(&sent[0], 373, "1")); // RequiredTagMissing
         assert!(sent_message_contains(&sent[0], 371, "49")); // RefTagID
         assert!(!mock_state.is_disconnected());
-        assert_eq!(session.state.next_target_msg_seq_num, 2); // advanced exactly once
+        assert_eq!(session.msg_store.next_target(), 2); // advanced exactly once
     }
 
     // Fatal: a post-logon CompID mismatch triggers a Logout and disconnect.
@@ -1818,8 +1850,16 @@ mod session_tests {
         let mock_state = MockState::new();
         let responder = MockResponder::new(mock_state.clone());
         let dd = DataDictionary::default();
-        let mut session =
-            Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let mut session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         session.is_active = true; // logon_received stays false — pre-logon
         (session, mock_state)
     }
@@ -1854,7 +1894,7 @@ mod session_tests {
 
         // The rejected Logon was consumed: inbound seq advanced exactly once
         // (in verify_seq_number, before the veto) and was not double-counted here.
-        assert_eq!(session.state.next_target_msg_seq_num, 2);
+        assert_eq!(session.msg_store.next_target(), 2);
     }
 
     // Pre-logon security exception (FIX 4.3 VOL-2): a Logon whose CompIDs don't
@@ -2030,8 +2070,16 @@ mod session_tests {
         let responder = MockResponder::new(mock_state.clone());
         let dd = HARNESS_DD.clone();
         let app = Box::new(TestApplication::new(AppSpy::new()));
-        let mut session =
-            Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let mut session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         session.is_active = true; // logon_received stays false
         (session, mock_state)
     }
@@ -2129,7 +2177,7 @@ mod session_tests {
     #[test]
     fn test_harness_valid_logon_parses_and_logs_on() {
         let (mut session, mock_state) = make_harness_session();
-        session.state.next_target_msg_seq_num = 0; // fixture's MsgSeqNum is 0
+        session.msg_store.set_next_target(0).unwrap(); // fixture's MsgSeqNum is 0
 
         let flow = crate::transport::sync::connection::process_inbound_msg(
             &mut session,
@@ -2171,7 +2219,7 @@ mod session_tests {
     #[test]
     fn test_next_message_seq_num_too_low_logs_out_and_disconnects() {
         let (mut session, mock_state) = make_logged_on_session();
-        session.state.next_target_msg_seq_num = 5;
+        session.msg_store.set_next_target(5).unwrap();
         let msg = make_msg("D", "TARGET", "SENDER", 3); // below expected
 
         let flow = session.next_message(msg);
@@ -2260,7 +2308,16 @@ mod session_tests {
         let responder = MockResponder::new(mock_state.clone());
         let dd = DataDictionary::default();
         let app = Box::new(TestApplication::new(AppSpy::new()));
-        let session = Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         (session, mock_state)
     }
 
@@ -2274,7 +2331,16 @@ mod session_tests {
         let responder = MockResponder::new(mock_state.clone());
         let dd = DataDictionary::default();
         let app = Box::new(TestApplication::new(AppSpy::new()));
-        let session = Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         (session, mock_state)
     }
 
@@ -2578,29 +2644,53 @@ mod session_tests {
 
     // --- reset flag tests ---
 
+    // reset_session is the one place a reset happens (all 4 call sites go through
+    // it): connection state AND the store, together. Pins both halves plus the
+    // store's new creation time (read from the wall clock inside reset_session).
+    #[test]
+    fn test_reset_session_resets_state_and_store_together() {
+        let (mut session, _) = make_logged_on_session();
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(8).unwrap();
+        session.state.test_request_counter = 2;
+        let created_before = session.msg_store.creation_time();
+        let wall_before = Utc::now();
+
+        session.reset_session(Instant::now());
+
+        // store half
+        assert_eq!(session.msg_store.next_sender(), 1);
+        assert_eq!(session.msg_store.next_target(), 1);
+        assert!(session.msg_store.creation_time() >= wall_before);
+        assert!(session.msg_store.creation_time() >= created_before);
+        // state half
+        assert!(!session.state.logon_received);
+        assert_eq!(session.state.test_request_counter, 0);
+    }
+
     #[test]
     fn test_reset_on_disconnect_resets_seq_nums() {
         let (mut session, _) = make_logged_on_session();
         session.reset_on_disconnect = true;
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 8;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(8).unwrap();
 
         session.disconnect();
 
-        assert_eq!(session.state.next_sender_msg_seq_num, 1);
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_sender(), 1);
+        assert_eq!(session.msg_store.next_target(), 1);
     }
 
     #[test]
     fn test_no_reset_on_disconnect_preserves_seq_nums() {
         let (mut session, _) = make_logged_on_session();
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 8;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(8).unwrap();
 
         session.disconnect();
 
-        assert_eq!(session.state.next_sender_msg_seq_num, 10);
-        assert_eq!(session.state.next_target_msg_seq_num, 8);
+        assert_eq!(session.msg_store.next_sender(), 10);
+        assert_eq!(session.msg_store.next_target(), 8);
     }
 
     #[test]
@@ -2608,8 +2698,8 @@ mod session_tests {
         let (mut session, _) = make_session();
         session.is_active = true;
         session.reset_on_logon = true;
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 10;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(10).unwrap();
 
         let mut msg = make_msg("A", "TARGET", "SENDER", 1);
         session.next_logon(&mut msg).unwrap();
@@ -2621,7 +2711,7 @@ mod session_tests {
     fn test_no_reset_on_logon_rejects_low_seq_num() {
         let (mut session, _) = make_session();
         session.is_active = true;
-        session.state.next_target_msg_seq_num = 10;
+        session.msg_store.set_next_target(10).unwrap();
 
         let mut msg = make_msg("A", "TARGET", "SENDER", 1);
         assert!(session.next_logon(&mut msg).is_err());
@@ -2632,28 +2722,28 @@ mod session_tests {
     fn test_reset_on_logout_resets_seq_nums() {
         let (mut session, _) = make_logged_on_session();
         session.reset_on_logout = true;
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 8;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(8).unwrap();
 
         let mut msg = make_msg("5", "TARGET", "SENDER", 8);
         session.next_logout(&mut msg).unwrap();
 
-        assert_eq!(session.state.next_sender_msg_seq_num, 1);
-        assert_eq!(session.state.next_target_msg_seq_num, 1);
+        assert_eq!(session.msg_store.next_sender(), 1);
+        assert_eq!(session.msg_store.next_target(), 1);
     }
 
     #[test]
     fn test_no_reset_on_logout_preserves_seq_nums() {
         let (mut session, _) = make_logged_on_session();
-        session.state.next_sender_msg_seq_num = 10;
-        session.state.next_target_msg_seq_num = 8;
+        session.msg_store.set_next_sender(10).unwrap();
+        session.msg_store.set_next_target(8).unwrap();
 
         let mut msg = make_msg("5", "TARGET", "SENDER", 8);
         session.next_logout(&mut msg).unwrap();
 
         // disconnect clears flags but not seq nums; logout response uses seq 10
-        assert_eq!(session.state.next_sender_msg_seq_num, 11);
-        assert_eq!(session.state.next_target_msg_seq_num, 8);
+        assert_eq!(session.msg_store.next_sender(), 11);
+        assert_eq!(session.msg_store.next_target(), 8);
     }
 
     #[test]
@@ -2740,8 +2830,16 @@ mod session_tests {
         let mock_state = MockState::new();
         let responder = MockResponder::new(mock_state.clone());
         let dd = DataDictionary::default();
-        let mut session =
-            Session::new(id, state, schedule, Some(Box::new(responder)), dd, app, None);
+        let mut session = Session::new(
+            id,
+            state,
+            schedule,
+            Some(Box::new(responder)),
+            dd,
+            app,
+            None,
+            mem_store(),
+        );
         session.is_active = true;
         session.state.logon_received = true;
         (session, mock_state)
@@ -2813,7 +2911,7 @@ mod session_tests {
     #[test]
     fn test_business_reject_references_message_moved_into_app() {
         let (mut session, mock_state) = make_logged_on_session_with_app(Box::new(FailingApp));
-        session.state.next_target_msg_seq_num = 5;
+        session.msg_store.set_next_target(5).unwrap();
         let msg = make_msg("D", "TARGET", "SENDER", 5);
 
         assert_eq!(session.next_message(msg), ControlFlow::Continue(()));
@@ -2830,7 +2928,7 @@ mod session_tests {
     #[test]
     fn test_reject_references_seq_read_before_routing() {
         let (mut session, mock_state) = make_logged_on_session();
-        session.state.next_target_msg_seq_num = 5;
+        session.msg_store.set_next_target(5).unwrap();
         let mut msg = make_msg_missing("D", 49); // SenderCompID missing → Reject
         msg.set_header_field(34, "5");
 
@@ -2885,13 +2983,13 @@ mod session_tests {
     fn test_donotsend_skips_without_error_or_seqnum_bump() {
         let app = Box::new(ScriptedApp::new(VecDeque::new(), true, true));
         let (mut session, mock_state) = make_logged_on_session_with_app(app);
-        let seq_before = session.state.next_sender_msg_seq_num;
+        let seq_before = session.msg_store.next_sender();
 
         let req = make_msg("V", "TARGET", "SENDER", 1);
         assert_eq!(session.next_message(req), ControlFlow::Continue(()));
 
         assert!(mock_state.sent().is_empty());
-        assert_eq!(session.state.next_sender_msg_seq_num, seq_before);
+        assert_eq!(session.msg_store.next_sender(), seq_before);
     }
 
     // QFJ-style outbound market-data push: a feed thread that holds ONLY a

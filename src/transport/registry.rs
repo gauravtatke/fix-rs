@@ -98,6 +98,7 @@ mod session_map_tests {
             dd,
             Box::new(DefaultApplication::new()),
             None,
+            Box::new(crate::MemoryStore::new(chrono::Utc::now())),
         );
         (id, session)
     }

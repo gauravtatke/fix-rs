@@ -1,3 +1,4 @@
+use crate::MemoryStore;
 use crate::application::Application;
 use crate::errors::ConfigParseError;
 use crate::session::*;
@@ -192,6 +193,7 @@ impl SessionConfig {
             data_dict: Arc::new(dictionary),
             app,
             reconnect_interval: self.reconnect_interval,
+            msg_store: Box::new(MemoryStore::new(Utc::now())),
         }
     }
 }
