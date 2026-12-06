@@ -674,9 +674,10 @@ phase order:
 
 1. **v1.1 — M3 typed message codegen** — **DONE (2026-11-21).**
 2. **v1.2 — Resend/seq robustness** (next up) — message store + ResendRequest / gap fill / sequence-number persistence (the
-   too-high-seq path is stubbed across M4/M5/M7). Needs its own breakdown. **v1.0 is cut when this lands.**
+   too-high-seq path is stubbed across M4/M5/M7). Broken down as **M9** below. **v1.0 is cut when this lands.**
 3. **7.6 (b)** — scripted end-to-end TCP simulator (deferred from M7); independent of the phase order.
-4. **Acceptor adopts the initiator's HeartBtInt (108)** — before v1.0. Today the acceptor answers
+4. **Acceptor adopts the initiator's HeartBtInt (108)** — **DONE (2026-11-21).** Also: HeartBtInt 0
+   disables heartbeat management in `next_tick`, as QFJ. Today the acceptor answers
    with its own configured `heartbeat_interval`; FIX 4.3 Vol 2: HeartBtInt is "specified by the Logon
    initiator and echoed back by the Logon acceptor … same value used by both sides" (QFJ:
    `Session.java` copies the inbound 108 into its Logon reply). Seen live 2026-11-21: Banzai 108=30
@@ -685,6 +686,69 @@ phase order:
 5. **Performance benchmarks — once functionally correct** (not before). Not broken down yet; a thorough analysis
    comes first. Starting point: `session_context/2026-11-09-fix-engine-benchmarking.md` (how QuickFIX, QFJ, Artio,
    OnixS, Chronicle etc. benchmark; proposed stages A micro / B throughput / C latency / D results doc).
+6. **Before v1.0 (public API freeze) — decide the Application shape.** Two linked questions, for discussion:
+   - *`Session<A: Application>` vs `Box<dyn Application>`.* Generic: concrete app access (`session.app()` → `&A`,
+     simpler tests than the `AppSpy` workaround), static dispatch; costs a type parameter through `SessionMap`,
+     `IoAcceptor`/`IoInitiator`, timer and connection code, and every session in a map shares one app type.
+     `Responder` and the v1.2 `MessageStore` stay `dyn` either way (chosen at runtime).
+   - *One app instance per session (today: `main.rs` boxes a `SampleApp` per session) vs one shared app for all
+     sessions (QFJ passes one `Application` to the acceptor/initiator).* Shared matters once app state spans
+     sessions (e.g. an order book fed by several counterparties) — would need `Arc<Mutex<_>>` or similar.
+
+## M9 — Message store, resend, gap fill, sequence persistence (v1.2 phase)
+
+Design: `session_context/v1.2-resend-design-discussion.md` (decisions D1–D13, resolved 2026-11-22 → 2026-12-05;
+appendix compares QFJ / QuickFIX C++ / QuickFIX/Go / Artio / Chronicle). USER writes engine code; Claude writes tests
+and comments. Ordered so each step builds and is tested before the next; `MemoryStore` first so all session logic is
+testable without files, `FileStore` last-but-one.
+
+- [ ] **9.1 — `MessageStore` trait + `StoreError` + `MemoryStore`** (D1, D3, D5b). Trait as in D3 plus
+  `set_and_incr_next_sender` with a default impl; wire strings; `get` → `Vec<(u32, String)>`; reads infallible, writes
+  `Result`; `Send`. `MemoryStore`: `BTreeMap<u32, String>` + seqs + creation time. Tests: store unit tests.
+- [ ] **9.2 — Session owns the store; seq numbers move out of `SessionState`** (D2a). `Box<dyn MessageStore>` on
+  `Session`; drop `next_sender/target_msg_seq_num` from `SessionState`; `Session::reset_session(now)` = `state.reset` +
+  `store.reset` at the 4 reset call sites; `Session::new` / `to_session` take or build a store (`MemoryStore` until 9.10).
+  Behaviour unchanged. Tests: migrate the ~60 seq-number test lines.
+- [ ] **9.3 — Persist then send** (D5, D3 errors). `send_raw`: stamp seq from the store → finalize →
+  `set_and_incr_next_sender` → `responder.send`. Store error → `SendError::Store(..)` to the caller + Logout +
+  disconnect. Admin and app messages all stored (D5c); `NotLoggedOn` unchanged (D5d).
+- [ ] **9.4 — Advance the inbound seq after processing** (D2b, D10 code shape). Split `verify_seq_number` into check
+  (expected / too high / too low) and advance; every handler (Logon, Logout, TestRequest, Heartbeat, app path)
+  becomes check → act → advance. Inbound store error → `InboundMsgError::Store` → Logout + disconnect. Too high still
+  just logs here (queueing is 9.7).
+- [ ] **9.5 — Inbound PossDup** (D8). Too low + 43=Y → discard (no seq change, no callback); 43=Y at expected →
+  process; OrigSendingTime > SendingTime → Reject 373=10 tag 122 + Logout; missing 122 → accept (lenient);
+  SequenceReset exempt. Too low without 43=Y stays fatal.
+- [ ] **9.6 — Answer a ResendRequest** (D7, D10c). New handler for inbound 35=2: walk the stored range; app → resend
+  with 43=Y / 122 / new 52, body untouched, straight to the responder; Reject resent; admin runs → one GapFill each;
+  app veto via `on_app_msg_sending` on a copy (`DonotSend` → GapFill); unparseable stored message → GapFill + error;
+  range clamping lenient (D7e); `persist_messages = false` → single GapFill; a 43=Y ResendRequest → no resend
+  (D7f). Answered even when its own seq is too high (D10c).
+- [ ] **9.7 — Inbound gaps: queue + ResendRequest** (D6, D10a/c/d, D10b). Session-held `BTreeMap<u32, Message>`
+  (cleared on disconnect/reset); too high → queue + ResendRequest `[expected, 0]` unless the outstanding range covers
+  it; range cleared when satisfied; drain loop (not recursion) after every in-sequence message; queued Logon /
+  ResendRequest only skipped past. Logon too high → complete logon, then queue + request (D10a). Logout: no seq
+  checks (D10b, as QFJ). TestRequest / Heartbeat too high → queue (D10d).
+- [ ] **9.8 — Inbound SequenceReset** (D9). GapFill rows 10a–e, Reset rows 11a–c; after a jump drop queued messages
+  below NewSeqNo, drain, clear a satisfied resend range; still reaches `on_admin_msg_received`.
+- [ ] **9.9 — `FileStore`** (D4). Per session in `file_store_path`, prefix from `SessionId`: `.messages`
+  (`<seq> <len>\n` + bytes + `\n`), `.seqnums` (fixed-width, rewritten at offset 0), `.session` (creation time);
+  startup scan → in-memory index; truncate an incomplete last record, `Corrupt` on a bad middle record; later record
+  wins; optional fsync (`file_store_sync`). Tests incl. reopen-after-restart.
+- [ ] **9.10 — Config + store creation** (D11a, D11d). Keys `message_store` (`"memory"|"file"`, default `"file"`),
+  `file_store_path` (default `"store"`), `file_store_sync` (default false), `persist_messages` (default true);
+  `[Default]` + per-session override; validation; `to_session` builds the store; a constructor taking a
+  `Box<dyn MessageStore>`. Update `FixConfig.example.toml`, `src/FixConfig.toml`; `store/` in `.gitignore`.
+- [ ] **9.11 — Reset on a new session window** (D11b). `SessionSchedule::same_session(t1, t2)`; reset the store when its
+  creation time isn't in the current window — at startup, before an initiator's Logon, on an inbound Logon. No
+  start/end → never auto-resets.
+- [ ] **9.12 — Live verification vs QFJ** (D13). With a file store and no `reset_on_logon`: kill one side mid-session,
+  restart → gap detected at Logon, recovered via ResendRequest / GapFill in both directions (fix-rs as acceptor vs
+  Banzai, and as initiator vs Executor). Then update CLAUDE.md / ROADMAP: v1.2 done → cut v1.0.
+
+**M9 exit criteria**: sequence numbers and sent messages persist across restarts (file store by default); inbound gaps
+are queued and recovered via ResendRequest; ResendRequests are answered with resends + GapFills; PossDup and
+SequenceReset handled per the FIX 4.3 test cases; live-verified against QFJ with a mid-session restart.
 
 ## M7 — Automatic session-level error responses (post-v1 / v1.1)
 

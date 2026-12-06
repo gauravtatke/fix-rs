@@ -312,6 +312,25 @@ pub enum SendError {
     NotLoggedOn,
 }
 
+/// A `MessageStore` operation failed. Every variant is session-fatal: the session logs out and
+/// disconnects, since it can no longer record what it sent (or what it received) reliably.
+///
+/// No `PartialEq` because `std::io::Error` has none — match with `assert_matches!` / `matches!`.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The backing storage failed (file stores). `#[from]` lets `?` convert an `io::Error`.
+    #[error("I/O Error: {0}")]
+    Io(#[from] std::io::Error),
+    /// Stored data can't be trusted — e.g. a damaged record in the middle of a file store's log
+    /// (a damaged *last* record is a crash mid-append and is truncated, not an error).
+    #[error("Message store is corrupted: {reason}")]
+    Corrupt { reason: String },
+    /// `incr_*` called at `u32::MAX`. The number is left unchanged (no wrap to 0); only a
+    /// sequence reset recovers.
+    #[error("Sequence number exceeds u32::MAX")]
+    SeqNumExhausted,
+}
+
 #[cfg(test)]
 mod session_reject_reason_tests {
     use super::SessionRejectError;

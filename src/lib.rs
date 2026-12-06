@@ -14,7 +14,9 @@ pub mod core;
 pub mod errors;
 pub mod messages;
 pub mod session;
+pub mod store;
 pub mod tags;
 pub mod transport;
 
 pub use application::Application;
+pub use store::{MemoryStore, MessageStore};
