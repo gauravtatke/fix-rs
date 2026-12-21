@@ -13,7 +13,7 @@ use crate::application::Application;
 use crate::core::dictionary::DataDictionary;
 use crate::core::message::{self, Message};
 use crate::errors::{
-    BusinessMsgReject, InboundMsgError, RejectLogon, SendError, SessionRejectError,
+    BusinessMsgReject, InboundMsgError, RejectLogon, SendError, SessionRejectError, StoreError,
 };
 use crate::session::schedule::SessionSchedule;
 use chrono::Utc;
@@ -106,10 +106,30 @@ impl Session {
     // to 1, sent messages dropped, creation time = now. Two clocks on purpose:
     // `now` (monotonic Instant) drives the heartbeat timers; the store's creation
     // time is wall-clock UTC because 9.11 compares it against the session schedule.
-    fn reset_session(&mut self, now: Instant) {
+    fn reset_session(&mut self, now: Instant) -> Result<(), StoreError> {
         self.state.reset(now);
-        // TODO(9.3): a store error is session-fatal (Logout + disconnect), not a panic.
-        self.msg_store.reset(Utc::now()).expect("store: reset failed");
+        self.msg_store.reset(Utc::now())
+    }
+
+    // The two session-fatal teardowns. Which one applies depends on whether our
+    // outbound side still works:
+    //
+    // logout_and_disconnect — a PROTOCOL error (bad CompID, seq too low, app vetoed
+    // the logon, ...). The store and connection are fine, so tell the counterparty
+    // why in a Logout(Text 58), then drop the connection.
+    fn logout_and_disconnect(&mut self, err_str: &str) {
+        warn!("{} fatal session error, logging out: {}", self.id, err_str);
+        let _ = self.generate_logout(Some(err_str));
+        self.disconnect();
+    }
+
+    // disconnect_on_send_failure — OUR side failed: the store (persist-then-send, or
+    // a seq-number write) or the send path itself. No Logout: it would go through the
+    // same failing store (send_raw persists before sending), and if it did get out it
+    // would hand the counterparty our internal error as Text(58). Just log and drop.
+    fn disconnect_on_send_failure(&mut self, err: &impl std::fmt::Display) {
+        warn!("{} outbound/store failure, disconnecting: {}", self.id, err);
+        self.disconnect();
     }
 
     /*****************************************************/
@@ -135,7 +155,11 @@ impl Session {
             self.app.on_logout(&self.id);
             // Reset goes last — flags and on_logout must fire regardless.
             if self.reset_on_disconnect {
-                self.reset_session(Instant::now());
+                // Log only: disconnect is the end of every teardown path, so there is
+                // no caller left to act on the error.
+                if let Err(e) = self.reset_session(Instant::now()) {
+                    warn!("{} store reset on disconnect failed: {}", self.id, e);
+                }
             }
         }
         self.responder = None;
@@ -180,7 +204,7 @@ impl Session {
             info!("{} outgoing app message vetoed (DonotSend)", self.id);
             return Ok(());
         }
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)?;
         Ok(())
     }
 
@@ -189,10 +213,35 @@ impl Session {
     // received (and consumed) even though it was rejected. The target-seq bump
     // lives here — inbound bookkeeping, mirroring verify_seq_number — rather than
     // in generate_reject, which stays a pure outbound builder like its siblings.
-    pub(crate) fn reject_message(&mut self, seq_num: u32, reason: SessionRejectError) {
-        self.generate_reject(seq_num, reason);
-        // TODO(9.4): store error → InboundMsgError::Store (Logout + disconnect).
-        self.msg_store.incr_next_target().expect("store: incr_next_target failed");
+    pub(crate) fn reject_message(
+        &mut self,
+        seq_num: u32,
+        reason: SessionRejectError,
+    ) -> Result<(), SendError> {
+        self.generate_reject(seq_num, reason)?;
+        // TODO(9.4): this is an INBOUND store failure, carried as SendError::Store for
+        // now; 9.4 reports it as InboundMsgError::Store with the other target-seq writes.
+        self.msg_store.incr_next_target()?;
+        Ok(())
+    }
+
+    // reject_message + the failure policy, for callers that only need a read-loop
+    // signal: Reject sent → Continue (the connection stays up); the Reject could not
+    // be persisted/sent → disconnect and Break. Used by on_inbound_error and by the
+    // transport's parse-failure path, so the transport never decides what a failed
+    // Reject means.
+    pub(crate) fn reject_or_disconnect(
+        &mut self,
+        seq_num: u32,
+        reason: SessionRejectError,
+    ) -> ControlFlow<()> {
+        match self.reject_message(seq_num, reason) {
+            Ok(_) => ControlFlow::Continue(()),
+            Err(e) => {
+                self.disconnect_on_send_failure(&e);
+                ControlFlow::Break(())
+            }
+        }
     }
 
     // Timer-driven outbound seam for messages the app sends on its own
@@ -233,20 +282,47 @@ impl Session {
         msg.set_header_field(34, self.msg_store.next_sender().to_string());
     }
 
-    // Finalizes (body length, checksum) and pushes the message through the Responder.
-    fn send_raw(&mut self, msg: &mut Message) {
+    // The single outbound exit: finalizes (body length, checksum), persists, then
+    // pushes the message through the Responder. Persist-then-send (D5a): the message
+    // is stored and its seq num consumed BEFORE any byte goes out, so a seq number is
+    // never on the wire without a stored copy to answer a ResendRequest with.
+    fn send_raw(&mut self, msg: &mut Message) -> Result<(), SendError> {
+        // No connection → error out before touching the store. Storing first would
+        // consume a seq num for a message that never left, to be delivered later via
+        // resend — QFJ's persist-while-down, rejected in D5d. Also replaces the old
+        // responder.unwrap() panic when a send races a disconnect.
+        let responder = match self.responder {
+            Some(ref responder) => responder,
+            None => return Err(SendError::NotLoggedOn),
+        };
         msg.set_body_len();
         msg.set_checksum();
+        // initialize_header always stamps MsgSeqNum(34), so this can only fail if an
+        // on_*_msg_sending hook (which runs between initialize_header and here, with
+        // &mut Message) removed or garbled it — an application bug, hence the panic.
+        // Read from the message, not store.next_sender(), so the store records the
+        // number actually on the wire.
+        let outbound_seq = msg
+            .get_header_field::<u32>(34)
+            .expect("initialize_header stamps MsgSeqNum(34); an on_*_msg_sending hook removed it");
         let wire = msg.to_string();
         info!("{} outgoing: {}", self.id, message::wire_display(&wire));
-        self.responder.as_ref().unwrap().send(&wire);
-        // TODO(9.3): persist-then-send via set_and_incr_next_sender; error → SendError::Store.
-        self.msg_store.incr_next_sender().expect("store: incr_next_sender failed");
+        self.msg_store.set_and_incr_next_sender(outbound_seq, &wire)?;
+        // A failed socket write needs no rollback: the message is stored and will be
+        // resent on request, and the transport detects the dead connection and
+        // disconnects. Log it so the case is visible.
+        if !responder.send(&wire) {
+            warn!(
+                "{} socket write failed for seq {}; stored, resendable on request",
+                self.id, outbound_seq
+            );
+        }
         self.state.last_sent_time = Instant::now();
+        Ok(())
     }
 
     // Builds and sends a Logon (MsgType=A) with HeartBtInt.
-    fn generate_logon(&mut self) {
+    fn generate_logon(&mut self) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "A");
         msg.set_body_field(98, "0");
@@ -260,11 +336,11 @@ impl Session {
         }
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)
     }
 
     // Builds and sends a Logout (MsgType=5) with optional Text reason.
-    fn generate_logout(&mut self, reason: Option<&str>) {
+    fn generate_logout(&mut self, reason: Option<&str>) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "5");
         self.initialize_header(&mut msg);
@@ -272,11 +348,11 @@ impl Session {
             msg.set_body_field(58, reason);
         }
         self.app.on_admin_msg_sending(&self.id, &mut msg);
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)
     }
 
     // Builds and sends a Heartbeat (MsgType=0). Echoes TestReqID if responding to a TestRequest.
-    fn generate_heartbeat(&mut self, test_req_id: Option<&str>) {
+    fn generate_heartbeat(&mut self, test_req_id: Option<&str>) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "0");
         if let Some(test_reqid) = test_req_id {
@@ -284,7 +360,7 @@ impl Session {
         }
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)
     }
 
     // Builds and sends a session-level Reject (MsgType=3) referencing the
@@ -292,7 +368,11 @@ impl Session {
     // when the reason carries them, Text(58) and RefTagID(371). Pure outbound
     // builder — same shape as the other generate_* methods (send_raw handles the
     // sender seq num); target-seq bookkeeping is the caller's job (reject_message).
-    fn generate_reject(&mut self, ref_seq_num: u32, reason: SessionRejectError) {
+    fn generate_reject(
+        &mut self,
+        ref_seq_num: u32,
+        reason: SessionRejectError,
+    ) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "3");
         msg.set_body_field(45, ref_seq_num.to_string());
@@ -305,17 +385,17 @@ impl Session {
         }
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)
     }
 
     // Builds and sends a TestRequest (MsgType=1) with the given TestReqID.
-    fn generate_test_request(&mut self, req_id: &str) {
+    fn generate_test_request(&mut self, req_id: &str) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "1");
         msg.set_body_field(112, req_id);
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
-        self.send_raw(&mut msg);
+        self.send_raw(&mut msg)
     }
 
     /*****************************************************/
@@ -455,13 +535,20 @@ impl Session {
         // A Reject(35=3) is a post-logon concept — there's no session to reject
         // within before logon. So any pre-logon failure is fatal: tear down rather
         // than reject. (This also subsumes the old "bad first message -> disconnect".)
+        let err_str = err.to_string();
         if !self.state.logon_received {
-            warn!("{} pre-logon error, disconnecting: {}", self.id, err);
             if matches!(err, InboundMsgError::LogonRejected(_)) {
-                // logon not received yet. optional logout per QFJ
-                self.generate_logout(Some(&err.to_string()));
+                // The peer passed the identity checks and the APP refused it (bad
+                // password, disabled counterparty): it is the real counterparty, so a
+                // Logout with the reason helps it fix things (as QFJ). Every other
+                // pre-logon error stays SILENT: the peer is unidentified, a Logout would
+                // tell it which CompIDs/BeginString are valid (FIX 4.3 Vol 2), and —
+                // since 9.3 — would consume and store a seq number of the real session.
+                self.logout_and_disconnect(&err_str);
+            } else {
+                warn!("{} pre-logon error, disconnecting: {}", self.id, err);
+                self.disconnect();
             }
-            self.disconnect();
             return ControlFlow::Break(());
         }
 
@@ -477,8 +564,7 @@ impl Session {
                 // Log the reason at the session layer for troubleshooting — the
                 // outgoing Reject only carries the tag-373 code, not this text.
                 warn!("{} rejecting message: {}", self.id, err);
-                self.reject_message(seq, SessionRejectError::RequiredTagMissing { tag: *tag });
-                ControlFlow::Continue(())
+                self.reject_or_disconnect(seq, SessionRejectError::RequiredTagMissing { tag: *tag })
             }
             // Fatal: unrecoverable session-level breakage. Log out with the reason as
             // Text(58) so the counterparty sees why, then disconnect.
@@ -486,13 +572,16 @@ impl Session {
             | InboundMsgError::CompIdMismatch { .. }
             | InboundMsgError::SeqNumTooLow { .. }
             | InboundMsgError::InvalidStateForMsgType { .. }
-            | InboundMsgError::OutOfSessionTime
-            | InboundMsgError::SendErr(_) => {
-                // Readable reason for troubleshooting (the Logout only carries it as
-                // Text(58) on the wire).
-                warn!("{} fatal session error, logging out: {}", self.id, err);
-                self.generate_logout(Some(&err.to_string()));
-                self.disconnect();
+            | InboundMsgError::OutOfSessionTime => {
+                self.logout_and_disconnect(&err_str);
+                ControlFlow::Break(())
+            }
+            // Fatal, but OUR side broke: replying to this message failed (SendErr —
+            // in practice the store under persist-then-send) or a store write failed
+            // (Store, e.g. a ResetSeqNumFlag reset). No Logout — see
+            // disconnect_on_send_failure.
+            InboundMsgError::Store(_) | InboundMsgError::SendErr(_) => {
+                self.disconnect_on_send_failure(&err);
                 ControlFlow::Break(())
             }
             // LogonRejected is normally raised only inside next_logon, before
@@ -506,10 +595,9 @@ impl Session {
             InboundMsgError::LogonRejected(_) => {
                 warn!(
                     "{} application returned RejectLogon after logon; logging out: {}",
-                    self.id, err
+                    self.id, err_str
                 );
-                self.generate_logout(Some(&err.to_string()));
-                self.disconnect();
+                self.logout_and_disconnect(&err_str);
                 ControlFlow::Break(())
             }
         }
@@ -554,7 +642,7 @@ impl Session {
         let need_reset = (self.reset_on_logon && !self.state.is_initiator)
             || (reset_requested && !self.state.reset_sent);
         if need_reset {
-            self.reset_session(Instant::now());
+            self.reset_session(Instant::now())?;
         }
         // Set deterministically (not just on true): reset_session() above clears it, and a
         // stale value from a prior connection must not make an acceptor echo 141=Y.
@@ -573,7 +661,7 @@ impl Session {
         info!("{} event: Logon received", self.id);
         if !self.state.is_initiator {
             self.state.logon_sent = true;
-            self.generate_logon();
+            self.generate_logon()?;
         }
         self.app.on_logon(&self.id);
         Ok(())
@@ -593,7 +681,7 @@ impl Session {
         self.verify_seq_number(msg)?;
         self.app.on_admin_msg_received(&self.id, msg)?;
         let test_req_id = msg.get_body_field::<String>(112).ok();
-        self.generate_heartbeat(test_req_id.as_deref());
+        self.generate_heartbeat(test_req_id.as_deref())?;
         Ok(())
     }
 
@@ -604,12 +692,17 @@ impl Session {
         self.app.on_admin_msg_received(&self.id, msg)?;
         info!("{} event: Logout received", self.id);
         if !self.state.logout_sent {
-            self.generate_logout(None);
+            self.generate_logout(None)?;
         }
         self.disconnect();
         // After disconnect so the logout response uses the correct seq num.
         if self.reset_on_logout {
-            self.reset_session(Instant::now());
+            // Already disconnected: nobody to tell and nothing left to tear down, so
+            // log only. Propagating would send on_inbound_error into a Logout on a
+            // session with no responder.
+            if let Err(e) = self.reset_session(Instant::now()) {
+                warn!("{} reset after logout failed: {}", self.id, e);
+            }
         }
         Ok(())
     }
@@ -619,10 +712,22 @@ impl Session {
     //   1. Pre-logon: initiator sends Logon if in session time, disconnects on timeout
     //   2. Post-logon, outside schedule: initiates graceful Logout
     //   3. Post-logon, in schedule: heartbeat escalation (heartbeat → test request → disconnect)
+    // Same split as next_message / route_message: tick_inner does the work and only
+    // `?`-propagates; this wrapper is the one place a failure is handled. Every error
+    // out of tick_inner is our own send or store failing → disconnect, no Logout.
     pub(crate) fn next_tick(&mut self) {
+        if let Err(e) = self.tick_inner() {
+            self.disconnect_on_send_failure(&e);
+        }
+    }
+
+    // The tick body. Each state flag (logon_sent, logout_sent, test_request_counter,
+    // last_sent_time) is updated on the line AFTER its send's `?`, so a failed send
+    // never records a message as sent.
+    fn tick_inner(&mut self) -> Result<(), SendError> {
         let now = Instant::now();
         if self.responder.is_none() || !self.is_active {
-            return;
+            return Ok(());
         }
 
         // not logged on — initiator tries to connect, acceptor waits
@@ -634,42 +739,43 @@ impl Session {
                 // rewind the sender seq we just used. reset_sent then tells
                 // generate_logon to stamp ResetSeqNumFlag(141=Y) so the peer resets too.
                 if self.reset_on_logon {
-                    self.reset_session(now);
+                    self.reset_session(now)?;
                     self.state.reset_sent = true;
                 }
-                self.generate_logon();
+                self.generate_logon()?;
                 self.state.logon_sent = true;
             } else if self.state.is_logon_timed_out(now) {
                 self.disconnect();
             }
-            return;
+            return Ok(());
         }
 
         // logged on but session time ended — initiate graceful logout
         if !self.schedule.is_session_time() {
             if !self.state.logout_sent {
-                self.generate_logout(None);
+                self.generate_logout(None)?;
                 self.state.logout_sent = true;
             } else if self.state.is_logout_timed_out(now) {
                 self.disconnect();
             }
-            return;
+            return Ok(());
         }
 
         // logged on, in session time — heartbeat management
         // HeartBtInt 0 = no heartbeats (as QFJ): skip heartbeat / test request / timeout.
         if self.state.heartbeat_interval == 0 {
-            return;
+            return Ok(());
         }
         if self.state.is_timed_out(now) {
             self.disconnect();
         } else if self.state.is_test_request_needed(now) {
-            self.generate_test_request("test");
+            self.generate_test_request("test")?;
             self.state.test_request_counter += 1;
         } else if self.state.is_heartbeat_needed(now) {
-            self.generate_heartbeat(None);
+            self.generate_heartbeat(None)?;
             self.state.last_sent_time = now;
         }
+        Ok(())
     }
 }
 
@@ -1139,7 +1245,7 @@ mod session_tests {
         let (mut session, _) = make_session();
         session.is_active = true;
         session.state.heartbeat_interval = 5;
-        session.next_message(logon_with_heart_bt_int("60"));
+        assert_eq!(session.next_message(logon_with_heart_bt_int("60")), ControlFlow::Continue(()));
 
         let quiet_send = session.state.last_sent_time + Duration::from_secs(10);
         let quiet_recv = session.state.last_received_time + Duration::from_secs(10);
@@ -1280,7 +1386,7 @@ mod session_tests {
     #[test]
     fn test_generate_logon_omits_reset_flag_without_handshake() {
         let (mut session, mock_state) = make_session(); // acceptor, no reset
-        session.generate_logon();
+        session.generate_logon().unwrap();
         let sent = mock_state.sent();
         assert!(sent_message_contains(&sent[0], 35, "A"));
         assert!(!sent[0].contains("\x01141="), "141 must be absent without a reset handshake");
@@ -1334,7 +1440,7 @@ mod session_tests {
     #[test]
     fn test_generate_logon_sends_correct_message() {
         let (mut session, mock_state) = make_session();
-        session.generate_logon();
+        session.generate_logon().unwrap();
 
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 1);
@@ -1351,7 +1457,7 @@ mod session_tests {
     #[test]
     fn test_generate_logon_calls_to_admin() {
         let (mut session, _, app) = make_session_spy();
-        session.generate_logon();
+        session.generate_logon().unwrap();
 
         let calls = app.calls();
         assert_eq!(calls, vec!["to_admin"]);
@@ -1361,7 +1467,7 @@ mod session_tests {
     fn test_generate_logon_increments_seq_num() {
         let (mut session, _) = make_session();
         assert_eq!(session.msg_store.next_sender(), 1);
-        session.generate_logon();
+        session.generate_logon().unwrap();
         assert_eq!(session.msg_store.next_sender(), 2);
     }
 
@@ -1372,7 +1478,7 @@ mod session_tests {
         let (mut session, mock_state) = make_session();
         // A field-level reason carries a tag → RefTagID(371) should appear;
         // ValueOutOfRange's tag-373 code is 5.
-        session.generate_reject(7, SessionRejectError::ValueOutOfRange { tag: 55 });
+        session.generate_reject(7, SessionRejectError::ValueOutOfRange { tag: 55 }).unwrap();
 
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 1);
@@ -1391,12 +1497,14 @@ mod session_tests {
     fn test_generate_reject_message_bearing_reason_sets_text_no_reftag() {
         let (mut session, mock_state) = make_session();
         // `Other` carries a message (→ Text 58) and no tag (→ no RefTagID 371).
-        session.generate_reject(
-            3,
-            SessionRejectError::Other {
-                msg: "bad thing".into(),
-            },
-        );
+        session
+            .generate_reject(
+                3,
+                SessionRejectError::Other {
+                    msg: "bad thing".into(),
+                },
+            )
+            .unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1414,7 +1522,7 @@ mod session_tests {
         assert_eq!(session.msg_store.next_sender(), 1);
         assert_eq!(session.msg_store.next_target(), 1);
 
-        session.generate_reject(1, SessionRejectError::InvalidMessageType);
+        session.generate_reject(1, SessionRejectError::InvalidMessageType).unwrap();
 
         assert_eq!(session.msg_store.next_sender(), 2);
         assert_eq!(session.msg_store.next_target(), 1); // unchanged
@@ -1427,7 +1535,7 @@ mod session_tests {
         let (mut session, mock_state) = make_session();
         assert_eq!(session.msg_store.next_target(), 1);
 
-        session.reject_message(1, SessionRejectError::UndefinedTag { tag: 9999 });
+        session.reject_message(1, SessionRejectError::UndefinedTag { tag: 9999 }).unwrap();
 
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 1);
@@ -1440,7 +1548,7 @@ mod session_tests {
     #[test]
     fn test_generate_logout_with_reason() {
         let (mut session, mock_state) = make_session();
-        session.generate_logout(Some("Session ended"));
+        session.generate_logout(Some("Session ended")).unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1451,7 +1559,7 @@ mod session_tests {
     #[test]
     fn test_generate_logout_without_reason() {
         let (mut session, mock_state) = make_session();
-        session.generate_logout(None);
+        session.generate_logout(None).unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1462,7 +1570,7 @@ mod session_tests {
     #[test]
     fn test_generate_heartbeat_without_test_req_id() {
         let (mut session, mock_state) = make_session();
-        session.generate_heartbeat(None);
+        session.generate_heartbeat(None).unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1473,7 +1581,7 @@ mod session_tests {
     #[test]
     fn test_generate_heartbeat_with_test_req_id() {
         let (mut session, mock_state) = make_session();
-        session.generate_heartbeat(Some("TEST123"));
+        session.generate_heartbeat(Some("TEST123")).unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1484,7 +1592,7 @@ mod session_tests {
     #[test]
     fn test_generate_test_request() {
         let (mut session, mock_state) = make_session();
-        session.generate_test_request("REQ456");
+        session.generate_test_request("REQ456").unwrap();
 
         let sent = mock_state.sent();
         let wire = &sent[0];
@@ -1497,10 +1605,10 @@ mod session_tests {
         let (mut session, mock_state) = make_session();
         assert_eq!(session.msg_store.next_sender(), 1);
 
-        session.generate_logon();
-        session.generate_heartbeat(None);
-        session.generate_test_request("T1");
-        session.generate_logout(None);
+        session.generate_logon().unwrap();
+        session.generate_heartbeat(None).unwrap();
+        session.generate_test_request("T1").unwrap();
+        session.generate_logout(None).unwrap();
 
         assert_eq!(session.msg_store.next_sender(), 5);
 
@@ -1955,7 +2063,7 @@ mod session_tests {
             let expected_tag = reason.ref_tag();
             let expected_text = reason.text().map(|s| s.to_string());
 
-            session.reject_message(7, reason.clone());
+            session.reject_message(7, reason.clone()).unwrap();
 
             let sent = mock_state.sent();
             assert_eq!(sent.len(), 1, "{:?}: exactly one Reject", reason);
@@ -2234,20 +2342,18 @@ mod session_tests {
     // --- Fatal-group members that aren't easily triggered end-to-end today, tested
     // by classifying them through on_inbound_error directly. ---
 
-    // SendErr = our own outbound pipe broke while replying on this session. It's
-    // fatal: the classifier attempts a Logout and disconnects. (The Logout goes out
-    // here because the MockResponder still works; in the real broken-pipe case it
-    // wouldn't, but the classification — Break + disconnect — is what we assert.)
+    // SendErr = our own outbound side failed while replying on this session. Fatal,
+    // and since 9.3 WITHOUT a Logout (disconnect_on_send_failure): the Logout would be
+    // persisted through the same failing store. The MockResponder here still works, so
+    // an empty `sent` proves the classifier didn't even try.
     #[test]
-    fn test_on_inbound_error_send_err_is_fatal() {
+    fn test_on_inbound_error_send_err_is_fatal_without_logout() {
         let (mut session, mock_state) = make_logged_on_session();
         let flow = session.on_inbound_error(1, InboundMsgError::SendErr(SendError::NotLoggedOn));
 
         assert_eq!(flow, ControlFlow::Break(()));
         assert!(mock_state.is_disconnected());
-        let sent = mock_state.sent();
-        assert_eq!(sent.len(), 1);
-        assert!(sent_message_contains(&sent[0], 35, "5")); // Logout
+        assert!(mock_state.sent().is_empty(), "send failure → no Logout attempt");
     }
 
     // OutOfSessionTime is emitted only inside next_logon today (pre-logon), so it
@@ -2656,7 +2762,7 @@ mod session_tests {
         let created_before = session.msg_store.creation_time();
         let wall_before = Utc::now();
 
-        session.reset_session(Instant::now());
+        session.reset_session(Instant::now()).unwrap();
 
         // store half
         assert_eq!(session.msg_store.next_sender(), 1);
@@ -3018,5 +3124,373 @@ mod session_tests {
         let sent = mock_state.sent();
         assert_eq!(sent.len(), 1);
         assert!(sent_message_contains(&sent[0], 35, "W"));
+    }
+
+    // --- 9.3: persist-then-send ---
+    //
+    // send_raw stores every outbound message (stamp seq → finalize → store → send) and
+    // a store failure is session-fatal without a Logout. Axes covered:
+    //   A. what gets stored: admin, Reject and app messages, byte-identical to the
+    //      wire, under the seq on the wire (cardinality: many, in order).
+    //   B. not sent → not stored, seq not consumed: app veto (DonotSend), NotLoggedOn,
+    //      no responder.
+    //   C. store fails: in send_raw itself (set fails / set ok but incr fails), then
+    //      from every caller that owns the failure policy — next_tick (logged on and
+    //      initiator pre-logon), an inbound admin reply, an app response, a Reject from
+    //      on_inbound_error, a Reject from the transport's parse-failure path, a
+    //      Logon's ResetSeqNumFlag reset, and resets after a disconnect (log only).
+    //   D. pre-logon silent errors consume no seq (the 9.3 reason they must stay silent).
+
+    // A store whose writes fail on demand, wrapping a real MemoryStore for everything
+    // else. `fail_set` breaks the outbound record write (so set_and_incr_next_sender
+    // fails before anything is sent); `fail_reset` breaks reset only. Target-seq
+    // writes always succeed, so the inbound seq checks still run (their failure is 9.4).
+    struct FailingStore {
+        inner: crate::MemoryStore,
+        fail_set: bool,
+        fail_reset: bool,
+    }
+
+    impl FailingStore {
+        fn failing_set() -> Box<dyn MessageStore> {
+            Box::new(Self {
+                inner: crate::MemoryStore::new(Utc::now()),
+                fail_set: true,
+                fail_reset: false,
+            })
+        }
+
+        fn failing_reset() -> Box<dyn MessageStore> {
+            Box::new(Self {
+                inner: crate::MemoryStore::new(Utc::now()),
+                fail_set: false,
+                fail_reset: true,
+            })
+        }
+
+        fn disk_full() -> StoreError {
+            StoreError::Io(std::io::Error::other("disk full"))
+        }
+    }
+
+    impl MessageStore for FailingStore {
+        fn set(&mut self, seq: u32, msg: &str) -> Result<(), StoreError> {
+            if self.fail_set {
+                return Err(Self::disk_full());
+            }
+            self.inner.set(seq, msg)
+        }
+        fn get(&self, begin: u32, end: u32) -> Result<Vec<(u32, String)>, StoreError> {
+            self.inner.get(begin, end)
+        }
+        fn next_sender(&self) -> u32 {
+            self.inner.next_sender()
+        }
+        fn next_target(&self) -> u32 {
+            self.inner.next_target()
+        }
+        fn set_next_sender(&mut self, seq: u32) -> Result<(), StoreError> {
+            self.inner.set_next_sender(seq)
+        }
+        fn set_next_target(&mut self, seq: u32) -> Result<(), StoreError> {
+            self.inner.set_next_target(seq)
+        }
+        fn incr_next_sender(&mut self) -> Result<(), StoreError> {
+            self.inner.incr_next_sender()
+        }
+        fn incr_next_target(&mut self) -> Result<(), StoreError> {
+            self.inner.incr_next_target()
+        }
+        fn creation_time(&self) -> chrono::DateTime<Utc> {
+            self.inner.creation_time()
+        }
+        fn reset(&mut self, now: chrono::DateTime<Utc>) -> Result<(), StoreError> {
+            if self.fail_reset {
+                return Err(Self::disk_full());
+            }
+            self.inner.reset(now)
+        }
+    }
+
+    fn stored(session: &Session) -> Vec<(u32, String)> {
+        session.msg_store.get(1, u32::MAX).unwrap()
+    }
+
+    // A: every kind of outbound message — admin (Logon, Heartbeat, TestRequest), a
+    // session Reject, and an app message — is stored under the seq it carries on the
+    // wire, and the stored string is byte-identical to what the responder received.
+    // This is what 9.6 will resend from, so "close enough" isn't enough.
+    #[test]
+    fn test_every_outbound_message_is_stored_byte_identical_under_its_seq() {
+        let (mut session, mock_state) = make_logged_on_session();
+
+        session.generate_logon().unwrap();
+        session.generate_heartbeat(None).unwrap();
+        session.generate_test_request("probe").unwrap();
+        session.generate_reject(7, SessionRejectError::RequiredTagMissing { tag: 49 }).unwrap();
+        session.send_app_message(app_msg("D")).unwrap();
+
+        let sent: Vec<String> = mock_state.sent().into_iter().collect();
+        assert_eq!(sent.len(), 5);
+        let expected: Vec<(u32, String)> = (1..=5).zip(sent.iter().cloned()).collect();
+        assert_eq!(stored(&session), expected, "store == wire, seqs 1..=5 in order");
+        for (seq, wire) in &expected {
+            assert!(sent_message_contains(wire, 34, &seq.to_string()), "stored under its own 34");
+        }
+        assert_eq!(session.msg_store.next_sender(), 6);
+    }
+
+    // B: an app veto (DonotSend) happens before send_raw — nothing stored, seq kept.
+    #[test]
+    fn test_vetoed_app_message_is_not_stored() {
+        let app = Box::new(ScriptedApp::new(VecDeque::new(), false, true));
+        let (mut session, mock_state) = make_logged_on_session_with_app(app);
+
+        session.send_app_message(app_msg("D")).unwrap();
+
+        assert!(mock_state.sent().is_empty());
+        assert!(stored(&session).is_empty(), "vetoed → no record");
+        assert_eq!(session.msg_store.next_sender(), 1, "vetoed → seq not consumed");
+    }
+
+    // B: D5d — an app message while not logged on is refused with NotLoggedOn and NOT
+    // stored (no QFJ-style persist-while-down to be delivered later via resend).
+    #[test]
+    fn test_app_message_while_not_logged_on_is_not_stored() {
+        let (mut session, mock_state) = make_session(); // responder present, no logon
+
+        let result = session.send_app_message(app_msg("D"));
+
+        assert!(matches!(result, Err(SendError::NotLoggedOn)));
+        assert!(mock_state.sent().is_empty());
+        assert!(stored(&session).is_empty());
+        assert_eq!(session.msg_store.next_sender(), 1);
+    }
+
+    // B: send_raw's own guard. With no responder (e.g. after disconnect) an admin send
+    // returns NotLoggedOn — it used to panic on responder.unwrap() — and the guard runs
+    // BEFORE the store write, so no record and no consumed seq.
+    #[test]
+    fn test_send_without_responder_errors_and_stores_nothing() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.responder = None;
+
+        let result = session.generate_heartbeat(None);
+
+        assert!(matches!(result, Err(SendError::NotLoggedOn)));
+        assert!(mock_state.sent().is_empty());
+        assert!(stored(&session).is_empty(), "guard precedes the store write");
+        assert_eq!(session.msg_store.next_sender(), 1);
+    }
+
+    // C: the store write fails → persist-then-send means nothing reaches the wire and
+    // the seq isn't consumed. send_raw only reports (SendError::Store); tearing down is
+    // the caller's job, so the connection is still up here.
+    #[test]
+    fn test_send_raw_store_failure_sends_nothing_and_reports() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_set();
+
+        let result = session.generate_heartbeat(None);
+
+        assert!(matches!(result, Err(SendError::Store(StoreError::Io(_)))));
+        assert!(mock_state.sent().is_empty(), "not persisted → not sent");
+        assert_eq!(session.msg_store.next_sender(), 1);
+        assert!(!mock_state.is_disconnected(), "policy belongs to the caller");
+    }
+
+    // C, special class: the combined call half-succeeds — set() stores the record but
+    // incr_next_sender() fails (seq at u32::MAX, SeqNumExhausted). Still nothing is
+    // sent. The record left at MAX is the D5a "crash between set and incr" shape: the
+    // number was never used on the wire, so a later write to it is harmless.
+    #[test]
+    fn test_send_raw_seq_exhausted_after_set_sends_nothing() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store.set_next_sender(u32::MAX).unwrap();
+
+        let result = session.generate_heartbeat(None);
+
+        assert!(matches!(result, Err(SendError::Store(StoreError::SeqNumExhausted))));
+        assert!(mock_state.sent().is_empty(), "incr failed → not sent");
+        assert_eq!(session.msg_store.next_sender(), u32::MAX, "no wrap, number unchanged");
+        assert_eq!(session.msg_store.get(u32::MAX, u32::MAX).unwrap().len(), 1);
+    }
+
+    // C via next_tick, logged on: the heartbeat can't be persisted → disconnect, and no
+    // Logout attempt (it would hit the same store).
+    #[test]
+    fn test_next_tick_heartbeat_store_failure_disconnects_without_logout() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_set();
+        session.state.last_sent_time = Instant::now() - Duration::from_secs(31);
+        session.state.last_received_time = Instant::now();
+
+        session.next_tick();
+
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+    }
+
+    // C via next_tick, initiator pre-logon (different state class): the Logon can't be
+    // persisted → disconnect, and logon_sent is never set for a Logon that didn't go out.
+    #[test]
+    fn test_next_tick_initiator_logon_store_failure_disconnects() {
+        let (mut session, mock_state) = make_initiator_session();
+        session.is_active = true;
+        session.msg_store = FailingStore::failing_set();
+
+        session.next_tick();
+
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+        assert!(!session.state.logon_sent);
+    }
+
+    // C via an inbound admin handler: the Heartbeat answering a TestRequest can't be
+    // persisted → SendErr → on_inbound_error → Break + disconnect, no Logout.
+    #[test]
+    fn test_test_request_reply_store_failure_disconnects_without_logout() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_set();
+        let mut msg = make_msg("1", "TARGET", "SENDER", 1);
+        msg.set_body_field(112, "TEST123");
+
+        let flow = session.next_message(msg);
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+    }
+
+    // C via the app-response path: the app's reply to an inbound app message can't be
+    // persisted → same fatal outcome, no Logout.
+    #[test]
+    fn test_app_response_store_failure_disconnects_without_logout() {
+        let app = Box::new(ScriptedApp::new(VecDeque::new(), true, false));
+        let (mut session, mock_state) = make_logged_on_session_with_app(app);
+        session.msg_store = FailingStore::failing_set();
+
+        let flow = session.next_message(make_msg("V", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+    }
+
+    // C via on_inbound_error's Reject arm: a missing header field is normally
+    // recoverable (Reject + Continue), but a Reject that can't be persisted turns it
+    // fatal — Break + disconnect, no Logout. The target seq isn't advanced either:
+    // generate_reject fails before reject_message's incr_next_target.
+    #[test]
+    fn test_reject_store_failure_turns_recoverable_error_fatal() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_set();
+
+        let flow = session.next_message(make_msg_missing("D", 49));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // C via the transport's parse-failure path (connection::process_inbound_msg →
+    // reject_or_disconnect): same rule, so the read loop gets Break and stops.
+    // Fixture: the harness's well-formed TestRequest with undefined tag 99999, which
+    // parses to a Reject (see test_harness_wellformed_but_invalid_messages_are_rejected).
+    #[test]
+    fn test_harness_reject_store_failure_breaks_read_loop() {
+        let (mut session, mock_state) = make_harness_session();
+        session.msg_store = FailingStore::failing_set();
+        let wire = "8=FIX.4.3|9=86|35=1|34=1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|112=TESTID1|99999=garbage|10=213";
+
+        let flow =
+            crate::transport::sync::connection::process_inbound_msg(&mut session, &soh(wire));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+    }
+
+    // C, classification: InboundMsgError::Store is fatal without a Logout, same as
+    // SendErr (see test_on_inbound_error_send_err_is_fatal_without_logout).
+    #[test]
+    fn test_on_inbound_error_store_is_fatal_without_logout() {
+        let (mut session, mock_state) = make_logged_on_session();
+
+        let flow = session.on_inbound_error(1, InboundMsgError::Store(FailingStore::disk_full()));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.is_disconnected());
+        assert!(mock_state.sent().is_empty());
+    }
+
+    // C via next_logon: a Logon with ResetSeqNumFlag=Y whose store reset fails. It is
+    // still pre-logon, so the gate applies — silent disconnect, no Logon reply — and the
+    // session never logs on. (reset_session used to panic here.)
+    #[test]
+    fn test_logon_reset_store_failure_disconnects_silently() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+        session.msg_store = FailingStore::failing_reset();
+        let mut logon = make_msg("A", "TARGET", "SENDER", 1);
+        logon.set_body_field(141, "Y");
+
+        let flow = session.next_message(logon);
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+        assert!(!session.state.logon_received);
+    }
+
+    // C after a disconnect: reset_on_logout's reset runs after next_logout has
+    // disconnected. Its failure is only logged — propagating would send
+    // on_inbound_error into a Logout with no responder. The Logout reply still went
+    // out, exactly once, and nothing panics.
+    #[test]
+    fn test_reset_on_logout_store_failure_is_logged_not_propagated() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.reset_on_logout = true;
+        session.msg_store = FailingStore::failing_reset();
+
+        let flow = session.next_message(make_msg("5", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"), "the Logout reply went out");
+        assert!(mock_state.is_disconnected());
+    }
+
+    // C inside disconnect(): reset_on_disconnect's reset failure is logged, and the
+    // teardown still completes — on_logout fires, the responder is dropped.
+    #[test]
+    fn test_reset_on_disconnect_store_failure_still_completes_teardown() {
+        let (mut session, mock_state, spy) = make_logged_on_session_spy();
+        session.reset_on_disconnect = true;
+        session.msg_store = FailingStore::failing_reset();
+
+        session.disconnect();
+
+        assert!(mock_state.is_disconnected());
+        assert!(spy.calls().contains(&"on_logout".to_string()));
+        assert!(session.responder.is_none());
+    }
+
+    // D: a pre-logon identity failure stays silent, and so consumes no seq of the real
+    // session and stores nothing. Otherwise a stranger's bad Logon would leave a gap
+    // the real counterparty has to recover from on its next logon.
+    #[test]
+    fn test_pre_logon_silent_error_consumes_no_seq() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+
+        let flow = session.next_message(make_msg("A", "WRONG", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(stored(&session).is_empty());
+        assert_eq!(session.msg_store.next_sender(), 1);
     }
 }

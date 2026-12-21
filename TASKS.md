@@ -702,14 +702,14 @@ appendix compares QFJ / QuickFIX C++ / QuickFIX/Go / Artio / Chronicle). USER wr
 and comments. Ordered so each step builds and is tested before the next; `MemoryStore` first so all session logic is
 testable without files, `FileStore` last-but-one.
 
-- [ ] **9.1 — `MessageStore` trait + `StoreError` + `MemoryStore`** (D1, D3, D5b). Trait as in D3 plus
+- [x] **9.1 — `MessageStore` trait + `StoreError` + `MemoryStore`** (D1, D3, D5b). Trait as in D3 plus
   `set_and_incr_next_sender` with a default impl; wire strings; `get` → `Vec<(u32, String)>`; reads infallible, writes
   `Result`; `Send`. `MemoryStore`: `BTreeMap<u32, String>` + seqs + creation time. Tests: store unit tests.
-- [ ] **9.2 — Session owns the store; seq numbers move out of `SessionState`** (D2a). `Box<dyn MessageStore>` on
+- [x] **9.2 — Session owns the store; seq numbers move out of `SessionState`** (D2a). `Box<dyn MessageStore>` on
   `Session`; drop `next_sender/target_msg_seq_num` from `SessionState`; `Session::reset_session(now)` = `state.reset` +
   `store.reset` at the 4 reset call sites; `Session::new` / `to_session` take or build a store (`MemoryStore` until 9.10).
   Behaviour unchanged. Tests: migrate the ~60 seq-number test lines.
-- [ ] **9.3 — Persist then send** (D5, D3 errors). `send_raw`: stamp seq from the store → finalize →
+- [x] **9.3 — Persist then send** (D5, D3 errors). `send_raw`: stamp seq from the store → finalize →
   `set_and_incr_next_sender` → `responder.send`. Store error → `SendError::Store(..)` to the caller + Logout +
   disconnect. Admin and app messages all stored (D5c); `NotLoggedOn` unchanged (D5d).
 - [ ] **9.4 — Advance the inbound seq after processing** (D2b, D10 code shape). Split `verify_seq_number` into check

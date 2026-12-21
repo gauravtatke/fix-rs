@@ -244,6 +244,11 @@ pub enum InboundMsgError {
     // NotLoggedOn only in a disconnect race → classifies as fatal (disconnect).
     #[error(transparent)]
     SendErr(#[from] SendError),
+    // A store write failed while handling an inbound message (e.g. the store reset
+    // for ResetSeqNumFlag=Y on a Logon). Session-fatal: disconnect without a Logout,
+    // since the Logout would be persisted through the same failing store.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -304,12 +309,18 @@ impl BusinessMsgReject {
 // Failure modes for an outbound app-message send driven from outside the engine
 // (the fix-rs analogue of QFJ's Session.sendToTarget returning false /
 // throwing SessionNotFound).
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, thiserror::Error)]
 pub enum SendError {
     #[error("No session found for the given SessionId")]
     SessionNotFound,
     #[error("Session is not logged on; message not sent")]
     NotLoggedOn,
+    // Persist-then-send (9.3): the message could not be stored, so it was NOT sent
+    // and its seq number was not consumed. Session-fatal — the engine disconnects.
+    // Transparent so the store's own message ("Message Store I/O Error: ...") is what
+    // gets logged.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 /// A `MessageStore` operation failed. Every variant is session-fatal: the session logs out and
@@ -319,7 +330,7 @@ pub enum SendError {
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     /// The backing storage failed (file stores). `#[from]` lets `?` convert an `io::Error`.
-    #[error("I/O Error: {0}")]
+    #[error("Message Store I/O Error: {0}")]
     Io(#[from] std::io::Error),
     /// Stored data can't be trusted — e.g. a damaged record in the middle of a file store's log
     /// (a damaged *last* record is a crash mid-append and is truncated, not an error).

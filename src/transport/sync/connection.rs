@@ -62,8 +62,7 @@ pub(crate) fn process_inbound_msg(session: &mut Session, msg_str: &str) -> Contr
                 .and_then(|sq| sq.parse::<u32>().ok())
                 .unwrap_or(0);
             info!("{} rejecting invalid message: {}", session.id(), reason);
-            session.reject_message(seq_num, reason);
-            Continue(())
+            session.reject_or_disconnect(seq_num, reason)
         }
     }
 }
