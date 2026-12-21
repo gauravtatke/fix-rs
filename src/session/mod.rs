@@ -25,6 +25,18 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Instant;
 
+// Outcome of an inbound MsgSeqNum check that does NOT end the session. Too low is
+// not here: it's fatal, so verify_seq_number returns it as Err and handlers `?` it.
+// Too high is a normal protocol event (a gap), not a failure — the handler still
+// acts (e.g. completes a Logon, D10a) — so it travels in Ok and every handler must
+// say what it does with it. Carried to advance_target once the message is handled.
+// 9.5 adds a variant for a too-low PossDupFlag=Y duplicate (discard, not fatal).
+#[derive(Debug, PartialEq)]
+pub(crate) enum SeqCheck {
+    TooHigh { expected: u32, received: u32 },
+    Expected,
+}
+
 #[derive(CopyGetters, Getters, Setters)]
 pub struct Session {
     #[getset(get = "pub")]
@@ -211,16 +223,17 @@ impl Session {
     // Inbound-side handler for a well-formed-but-invalid message: send a Reject
     // and advance the *target* sequence number, since the offending message was
     // received (and consumed) even though it was rejected. The target-seq bump
-    // lives here — inbound bookkeeping, mirroring verify_seq_number — rather than
-    // in generate_reject, which stays a pure outbound builder like its siblings.
+    // lives here — inbound bookkeeping, like the handlers' advance_target — rather
+    // than in generate_reject, which stays a pure outbound builder like its siblings.
+    // It comes AFTER the Reject is sent (answered → consumed), as everywhere in D2b.
     pub(crate) fn reject_message(
         &mut self,
         seq_num: u32,
         reason: SessionRejectError,
     ) -> Result<(), SendError> {
         self.generate_reject(seq_num, reason)?;
-        // TODO(9.4): this is an INBOUND store failure, carried as SendError::Store for
-        // now; 9.4 reports it as InboundMsgError::Store with the other target-seq writes.
+        // An INBOUND store failure, carried as SendError::Store: the caller
+        // (reject_or_disconnect) reacts to both the same way — disconnect, no Logout.
         self.msg_store.incr_next_target()?;
         Ok(())
     }
@@ -487,14 +500,21 @@ impl Session {
         Ok(())
     }
 
-    // Checks MsgSeqNum: rejects if too low, warns if too high, increments expected.
-    fn verify_seq_number(&mut self, msg: &Message) -> Result<(), InboundMsgError> {
+    // Checks MsgSeqNum against the expected target seq. CHECK ONLY — it never
+    // advances (D2b): the handler advances via advance_target after the message is
+    // fully handled. Too low → Err (fatal); too high → Ok(TooHigh) + warn; equal →
+    // Ok(Expected). Missing/unparseable 34 → MissingHeaderField (a Reject).
+    fn verify_seq_number(&mut self, msg: &Message) -> Result<SeqCheck, InboundMsgError> {
         let incoming_seq_num = msg
             .get_header_field::<u32>(34)
             .map_err(|_| InboundMsgError::MissingHeaderField { tag: 34 })?;
         let expected = self.msg_store.next_target();
         if incoming_seq_num > expected {
             warn!("message seq num {} exceeds expected {}", incoming_seq_num, expected);
+            return Ok(SeqCheck::TooHigh {
+                expected,
+                received: incoming_seq_num,
+            });
         }
         if incoming_seq_num < expected {
             return Err(InboundMsgError::SeqNumTooLow {
@@ -502,15 +522,28 @@ impl Session {
                 expected,
             });
         }
-        // TODO(9.4): advance after processing (D2b); store error → InboundMsgError::Store.
-        self.msg_store.incr_next_target().expect("store: incr_next_target failed");
-        Ok(())
+        Ok(SeqCheck::Expected)
+    }
+
+    // The last step of every inbound handler: check → act → ADVANCE (D2b,
+    // at-least-once). Called only after every fallible step of handling the message
+    // (app callback, reply sent), so a failure or crash part-way leaves the message
+    // unconsumed and it is resent after reconnect (PossDupFlag=Y). A store error
+    // propagates as InboundMsgError::Store → disconnect, no Logout.
+    fn advance_target(&mut self, seq_check: SeqCheck) -> Result<(), StoreError> {
+        match seq_check {
+            SeqCheck::Expected => self.msg_store.incr_next_target(),
+            // TODO(9.7): queue the message + ResendRequest (D6/D10). No advance: the
+            // expected seq moves only as the gap is filled, never past a missing one.
+            SeqCheck::TooHigh { .. } => Ok(()),
+        }
     }
 
     // Pure routing layer: extracts MsgType and dispatches to the per-type handler,
     // producing a typed SessionError on failure. Carries NO response policy — it just
     // `?`-propagates errors up to next_message, which classifies and acts on them.
-    // App-level messages fall through to verify -> seq check -> dispatch_to_app.
+    // App-level messages fall through to verify -> seq check -> dispatch_to_app ->
+    // advance (the advance is skipped if dispatch fails, so the message isn't consumed).
     fn route_message(&mut self, mut msg: Message) -> Result<(), InboundMsgError> {
         let msg_type =
             msg.get_msg_type().map_err(|_| InboundMsgError::MissingHeaderField { tag: 35 })?;
@@ -520,9 +553,10 @@ impl Session {
             "1" => self.next_test_request(&mut msg),
             "0" => self.next_heartbeat(&mut msg),
             _ => {
-                self.verify_msg(&mut msg)?;
-                self.verify_seq_number(&mut msg)?;
+                self.verify_msg(&msg)?;
+                let seq_check = self.verify_seq_number(&msg)?;
                 self.dispatch_to_app(&msg_type, msg)?;
+                self.advance_target(seq_check)?;
                 Ok(())
             }
         }
@@ -532,33 +566,45 @@ impl Session {
     // the failed message's MsgSeqNum (0 if absent), read by next_message up front:
     // the message itself may already have been moved into the application.
     fn on_inbound_error(&mut self, seq: u32, err: InboundMsgError) -> ControlFlow<()> {
-        // A Reject(35=3) is a post-logon concept — there's no session to reject
-        // within before logon. So any pre-logon failure is fatal: tear down rather
-        // than reject. (This also subsumes the old "bad first message -> disconnect".)
         let err_str = err.to_string();
-        if !self.state.logon_received {
-            if matches!(err, InboundMsgError::LogonRejected(_)) {
-                // The peer passed the identity checks and the APP refused it (bad
-                // password, disabled counterparty): it is the real counterparty, so a
-                // Logout with the reason helps it fix things (as QFJ). Every other
-                // pre-logon error stays SILENT: the peer is unidentified, a Logout would
-                // tell it which CompIDs/BeginString are valid (FIX 4.3 Vol 2), and —
-                // since 9.3 — would consume and store a seq number of the real session.
+
+        // One match, read top to bottom as a classification table — ARM ORDER MATTERS.
+        // Match by reference so `err` survives for the Logout text.
+        // No unguarded `_` arm on purpose: a new InboundMsgError variant must be
+        // classified here deliberately (mirrors `code()` in 7.1). The `_ if` pre-logon
+        // arm below doesn't weaken that: guarded arms don't count for exhaustiveness.
+        match &err {
+            // The app refused a Logon (bad credentials, disabled counterparty) — or, rarely,
+            // returned RejectLogon post-logon: for a duplicate Logon on a logged-on session,
+            // or (API misuse) from another admin message. Same reaction in every case, so
+            // it sits ABOVE the pre-logon gate: the peer passed the identity checks, so a
+            // Logout with the reason helps it fix things (as QFJ).
+            // The rejected Logon was answered, so it is consumed — advance if it was the
+            // expected seq (QFJ: Session.java catch RejectLogon). Must happen BEFORE
+            // disconnect(), whose reset_on_disconnect would otherwise be undone by it.
+            // Otherwise the counterparty's next Logon looks too high → a pointless gap.
+            InboundMsgError::LogonRejected(_) => {
+                if seq == self.msg_store.next_target() {
+                    if let Err(e) = self.msg_store.incr_next_target() {
+                        warn!("{} advance after rejected Logon failed: {}", self.id, e)
+                    }
+                }
                 self.logout_and_disconnect(&err_str);
-            } else {
+                ControlFlow::Break(())
+            }
+            // Pre-logon gate: every OTHER error before logon is a SILENT disconnect. A
+            // Reject(35=3) is a post-logon concept, and the peer is unidentified: a Logout
+            // would tell it which CompIDs/BeginString are valid (FIX 4.3 Vol 2) and, since
+            // 9.3, would consume and store a seq number of the real session.
+            // Everything below this arm only ever sees post-logon errors.
+            _ if !self.state.logon_received => {
                 warn!("{} pre-logon error, disconnecting: {}", self.id, err);
                 self.disconnect();
+                ControlFlow::Break(())
             }
-            return ControlFlow::Break(());
-        }
-
-        // Match by reference so `err` survives for the Logout text in the fatal arm.
-        // No `_` arm on purpose: a new SessionError variant must be classified here
-        // deliberately, not silently inherit a default (mirrors `code()` in 7.1).
-        match &err {
             // Recoverable: a required field was missing/unparseable. Reject and keep
             // the connection. reject_message also advances the target seq (the bad
-            // message was still consumed); verify_seq_number never ran on this path,
+            // message was still consumed); advance_target never ran on this path,
             // so the seq is bumped exactly once.
             InboundMsgError::MissingHeaderField { tag } => {
                 // Log the reason at the session layer for troubleshooting — the
@@ -584,22 +630,6 @@ impl Session {
                 self.disconnect_on_send_failure(&err);
                 ControlFlow::Break(())
             }
-            // LogonRejected is normally raised only inside next_logon, before
-            // logon_received flips true, so the pre-logon gate above handles it
-            // (Logout + disconnect). It can reach here only if an application
-            // returns RejectLogon from a POST-logon admin message — an API misuse,
-            // since the name is logon-specific. Rather than panic (which would drop
-            // the connection with no Logout and unwind the processing thread), treat
-            // it as fatal and tear the session down gracefully: Logout with the
-            // reason as Text(58), then disconnect, so the counterparty can reconnect.
-            InboundMsgError::LogonRejected(_) => {
-                warn!(
-                    "{} application returned RejectLogon after logon; logging out: {}",
-                    self.id, err_str
-                );
-                self.logout_and_disconnect(&err_str);
-                ControlFlow::Break(())
-            }
         }
     }
 
@@ -619,7 +649,10 @@ impl Session {
 
     // Handles inbound Logon (MsgType=A). Guards: must be active and in session time.
     // Resets seq nums if ResetSeqNumFlag=Y, verifies, adopts the initiator's HeartBtInt
-    // (acceptor), notifies app, and acceptors respond with their own Logon.
+    // (acceptor), notifies app, and acceptors respond with their own Logon. The target
+    // seq advances after the reply is sent and before on_logon (a notification that
+    // can't fail): the store is consistent by the time the app hears of the logon.
+    // A too-high Logon still completes (D10a) — 9.7 then queues it + ResendRequest.
     fn next_logon(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         if !self.is_active {
             return Err(InboundMsgError::InvalidStateForMsgType {
@@ -648,7 +681,7 @@ impl Session {
         // stale value from a prior connection must not make an acceptor echo 141=Y.
         self.state.reset_received = reset_requested;
         self.verify_msg(msg)?;
-        self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_number(msg)?;
         // Acceptor adopts the initiator's HeartBtInt (FIX: one value, set by the
         // initiator). u32 rejects negative / oversized values; checked before the app.
         if !self.state.is_initiator {
@@ -663,39 +696,65 @@ impl Session {
             self.state.logon_sent = true;
             self.generate_logon()?;
         }
+        self.advance_target(seq_check)?;
         self.app.on_logon(&self.id);
         Ok(())
     }
 
-    // Handles inbound Heartbeat (MsgType=0). Verify, seq check, notify app. No response.
+    // Handles inbound Heartbeat (MsgType=0). Verify, seq check, notify app, advance.
+    // No response.
     fn next_heartbeat(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         self.verify_msg(msg)?;
-        self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_number(msg)?;
         self.app.on_admin_msg_received(&self.id, msg)?;
+        self.advance_target(seq_check)?;
         Ok(())
     }
 
-    // Handles inbound TestRequest (MsgType=1). Responds with Heartbeat echoing TestReqID.
+    // Handles inbound TestRequest (MsgType=1). Responds with Heartbeat echoing TestReqID,
+    // then advances — a reply that can't be sent leaves the TestRequest unconsumed.
     fn next_test_request(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         self.verify_msg(msg)?;
-        self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_number(msg)?;
         self.app.on_admin_msg_received(&self.id, msg)?;
         let test_req_id = msg.get_body_field::<String>(112).ok();
         self.generate_heartbeat(test_req_id.as_deref())?;
+        self.advance_target(seq_check)?;
         Ok(())
     }
 
     // Handles inbound Logout (MsgType=5). If we didn't initiate the logout,
     // responds with our own Logout. Always disconnects after notifying app.
+    // Seq (D10b, as QFJ): no seq checks — a Logout is honoured whatever its number,
+    // and a gap is recovered at the next Logon. It is still consumed when it IS the
+    // expected one (QFJ-750); otherwise, with seqs persisted, the counterparty's next
+    // Logon would look too high. The advance must precede disconnect(), whose
+    // reset_on_disconnect it would otherwise undo.
     fn next_logout(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         self.verify_msg(msg)?;
+        // Deliberately NOT the check → act → advance_target shape of the other handlers:
+        //  - No `?` on the check. A too-low Logout is not fatal and reaches the app like
+        //    any other; with `?` we'd answer the counterparty's goodbye with our own
+        //    Logout "MsgSeqNum too low" and never confirm theirs. The Err (too low /
+        //    missing 34) is discarded on purpose — it only means "not the expected seq".
+        //  - Too high is not queued (no 9.7 path). The spec asks for a ResendRequest
+        //    before the confirming Logout, but the counterparty usually drops the
+        //    connection right after its Logout, cutting the resend off; the gap is
+        //    recovered at the next Logon instead (D10a), since the store keeps the seqs.
+        //  - So advance_target doesn't fit: there is no TooHigh handling here, only
+        //    "advance if it is exactly the expected one", done inline below.
+        let is_expected_seq = matches!(self.verify_seq_number(msg), Ok(SeqCheck::Expected));
         self.app.on_admin_msg_received(&self.id, msg)?;
         info!("{} event: Logout received", self.id);
         if !self.state.logout_sent {
             self.generate_logout(None)?;
         }
+        if is_expected_seq {
+            self.msg_store.incr_next_target()?;
+        }
         self.disconnect();
-        // After disconnect so the logout response uses the correct seq num.
+        // Reset after the Logout reply went out (it was stamped with the pre-reset
+        // sender seq) and after the advance above.
         if self.reset_on_logout {
             // Already disconnected: nobody to tell and nothing left to tear down, so
             // log only. Propagating would send on_inbound_error into a Logout on a
@@ -1141,21 +1200,28 @@ mod session_tests {
         assert!(session.verify_seq_number(&msg).is_err());
     }
 
+    // Too high is not an error: it comes back in Ok, with both numbers for 9.7.
     #[test]
-    fn test_verify_seq_number_warns_high_seq_num_but_passes() {
+    fn test_verify_seq_number_too_high_is_ok_too_high() {
         let (mut session, _) = make_session();
         let msg = make_msg("D", "TARGET", "SENDER", 10);
-        assert!(session.verify_seq_number(&msg).is_ok());
+        assert_eq!(
+            session.verify_seq_number(&msg).unwrap(),
+            SeqCheck::TooHigh {
+                expected: 1,
+                received: 10
+            }
+        );
     }
 
+    // D2b: verify_seq_number only CHECKS. The advance is the handler's last step.
     #[test]
-    fn test_verify_seq_number_increments_target_seq_num() {
+    fn test_verify_seq_number_expected_does_not_advance() {
         let (mut session, _) = make_session();
-        assert_eq!(session.msg_store.next_target(), 1);
-
         let msg = make_msg("D", "TARGET", "SENDER", 1);
-        session.verify_seq_number(&msg).unwrap();
-        assert_eq!(session.msg_store.next_target(), 2);
+
+        assert_eq!(session.verify_seq_number(&msg).unwrap(), SeqCheck::Expected);
+        assert_eq!(session.msg_store.next_target(), 1, "check only, no advance");
     }
 
     #[test]
@@ -1976,9 +2042,9 @@ mod session_tests {
     // Unlike the bad-identity pre-logon errors (which disconnect silently, per FIX
     // 4.3 VOL-2's security exception), a logon rejection sends a Logout(35=5)
     // carrying the reason as Text(58) *before* disconnecting — matching the spec's
-    // recommended behavior and QuickFIX/J. The rejected Logon still consumed its
-    // inbound sequence number (verify_seq_number runs before the app veto), so the
-    // target seq advances exactly once and must NOT be re-bumped by the handler.
+    // recommended behavior and QuickFIX/J. The rejected Logon was answered, so it is
+    // consumed: on_inbound_error's LogonRejected arm advances the target exactly once
+    // (the handler's own advance never ran — the veto `?`-returned before it).
     #[test]
     fn test_next_message_logon_rejected_sends_logout_then_disconnects() {
         let (mut session, mock_state) = make_pre_logon_session_with_app(Box::new(RejectingApp));
@@ -2847,9 +2913,10 @@ mod session_tests {
         let mut msg = make_msg("5", "TARGET", "SENDER", 8);
         session.next_logout(&mut msg).unwrap();
 
-        // disconnect clears flags but not seq nums; logout response uses seq 10
+        // disconnect clears flags but not seq nums; logout response uses seq 10. The
+        // Logout itself was the expected seq (8), so it is consumed (QFJ-750) → 9.
         assert_eq!(session.msg_store.next_sender(), 11);
-        assert_eq!(session.msg_store.next_target(), 8);
+        assert_eq!(session.msg_store.next_target(), 9);
     }
 
     #[test]
@@ -3143,12 +3210,13 @@ mod session_tests {
 
     // A store whose writes fail on demand, wrapping a real MemoryStore for everything
     // else. `fail_set` breaks the outbound record write (so set_and_incr_next_sender
-    // fails before anything is sent); `fail_reset` breaks reset only. Target-seq
-    // writes always succeed, so the inbound seq checks still run (their failure is 9.4).
+    // fails before anything is sent); `fail_reset` breaks reset only;
+    // `fail_incr_target` breaks only the inbound advance (9.4).
     struct FailingStore {
         inner: crate::MemoryStore,
         fail_set: bool,
         fail_reset: bool,
+        fail_incr_target: bool,
     }
 
     impl FailingStore {
@@ -3157,6 +3225,7 @@ mod session_tests {
                 inner: crate::MemoryStore::new(Utc::now()),
                 fail_set: true,
                 fail_reset: false,
+                fail_incr_target: false,
             })
         }
 
@@ -3165,6 +3234,17 @@ mod session_tests {
                 inner: crate::MemoryStore::new(Utc::now()),
                 fail_set: false,
                 fail_reset: true,
+                fail_incr_target: false,
+            })
+        }
+
+        // 9.4: only the inbound advance fails — replies still persist and go out.
+        fn failing_incr_target() -> Box<dyn MessageStore> {
+            Box::new(Self {
+                inner: crate::MemoryStore::new(Utc::now()),
+                fail_set: false,
+                fail_reset: false,
+                fail_incr_target: true,
             })
         }
 
@@ -3199,6 +3279,9 @@ mod session_tests {
             self.inner.incr_next_sender()
         }
         fn incr_next_target(&mut self) -> Result<(), StoreError> {
+            if self.fail_incr_target {
+                return Err(Self::disk_full());
+            }
             self.inner.incr_next_target()
         }
         fn creation_time(&self) -> chrono::DateTime<Utc> {
@@ -3492,5 +3575,220 @@ mod session_tests {
         assert!(mock_state.sent().is_empty());
         assert!(stored(&session).is_empty());
         assert_eq!(session.msg_store.next_sender(), 1);
+    }
+
+    // --- 9.4: advance the inbound seq AFTER processing (D2b) ---
+    //
+    // Every handler is check → act → advance. The success class (Heartbeat, TestRequest,
+    // app message at the expected seq → +1) is covered by the *_increments_target_seq_num
+    // tests above. Axes covered here:
+    //   A. the act fails part-way → NOT consumed (target unchanged): Logon reply, TestRequest
+    //      reply, app response can't be sent. Contrast: a BusinessMessageReject IS a
+    //      completed answer → consumed.
+    //   B. the advance itself fails → fatal, no Logout — but the reply already went out
+    //      (the at-least-once trade-off, stated as a test).
+    //   C. too high → still processed, NOT consumed (9.4 interim; 9.7 queues): app message,
+    //      Logon (D10a: logon completes).
+    //   D. Logout (D10b / QFJ-750): never fails on its seq; consumed only at the expected
+    //      seq; advance precedes disconnect (reset_on_disconnect regression).
+    //   E. rejected Logon: consumed only at the expected seq; advance precedes disconnect
+    //      (reset_on_disconnect regression); an advance failure is only logged.
+
+    // A: the acceptor's Logon reply can't be persisted → the Logon is not consumed.
+    #[test]
+    fn test_logon_reply_failure_leaves_logon_unconsumed() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+        session.msg_store = FailingStore::failing_set();
+
+        let flow = session.next_message(make_msg("A", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // A: the Heartbeat answering a TestRequest can't be persisted → not consumed.
+    #[test]
+    fn test_test_request_reply_failure_leaves_it_unconsumed() {
+        let (mut session, _) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_set();
+
+        let flow = session.next_message(make_msg("1", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // A: the app's response can't be persisted → the inbound app message is not
+    // consumed, so after reconnect it is resent (PossDupFlag=Y) instead of lost.
+    #[test]
+    fn test_app_response_failure_leaves_app_message_unconsumed() {
+        let app = Box::new(ScriptedApp::new(VecDeque::new(), true, false));
+        let (mut session, _) = make_logged_on_session_with_app(app);
+        session.msg_store = FailingStore::failing_set();
+
+        let flow = session.next_message(make_msg("V", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // A, contrast: the app refusing a message with a BusinessMessageReject is a
+    // COMPLETED answer — the message is consumed and the session carries on.
+    #[test]
+    fn test_business_reject_consumes_the_message() {
+        let (mut session, mock_state) = make_logged_on_session_with_app(Box::new(FailingApp));
+
+        let flow = session.next_message(make_msg("D", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "j"));
+        assert_eq!(session.msg_store.next_target(), 2);
+    }
+
+    // B: the advance itself fails. The act (the Heartbeat reply) has already happened
+    // and is on the wire; the TestRequest stays unconsumed, so after reconnect it is
+    // resent and answered again — at-least-once. The store failure is fatal without a
+    // Logout (InboundMsgError::Store).
+    #[test]
+    fn test_advance_failure_after_reply_disconnects_without_logout() {
+        let (mut session, mock_state) = make_logged_on_session();
+        session.msg_store = FailingStore::failing_incr_target();
+        let mut msg = make_msg("1", "TARGET", "SENDER", 1);
+        msg.set_body_field(112, "TEST123");
+
+        let flow = session.next_message(msg);
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.is_disconnected());
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1, "only the Heartbeat reply — no Logout");
+        assert!(sent_message_contains(&sent[0], 35, "0"));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // C: a too-high app message is still delivered (9.4 keeps today's processing; 9.7
+    // queues it instead) but NOT consumed — the expected seq never skips past a gap.
+    #[test]
+    fn test_too_high_app_message_is_delivered_but_not_consumed() {
+        let (mut session, _, spy) = make_logged_on_session_spy();
+
+        let flow = session.next_message(make_msg("D", "TARGET", "SENDER", 5));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // C, D10a: a too-high Logon (the restart-without-reset case) still completes — the
+    // session logs on and the acceptor replies — but is not consumed. With `?` on a
+    // too-high Err this would silently disconnect on every such reconnect.
+    #[test]
+    fn test_too_high_logon_completes_but_is_not_consumed() {
+        let (mut session, mock_state) = make_session();
+        session.is_active = true;
+
+        let flow = session.next_message(make_msg("A", "TARGET", "SENDER", 5));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(session.state.logon_received);
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "A"), "acceptor replied");
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // D, regression: a too-low Logout is NOT fatal (D10b). It reaches the app and is
+    // confirmed with a plain Logout — not answered with "MsgSeqNum too low" — and is not
+    // consumed.
+    #[test]
+    fn test_too_low_logout_is_confirmed_not_rejected() {
+        let (mut session, mock_state, spy) = make_logged_on_session_spy();
+        session.msg_store.set_next_target(5).unwrap();
+
+        let flow = session.next_message(make_msg("5", "TARGET", "SENDER", 3));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_admin".to_string()), "app saw the Logout");
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"));
+        assert!(!sent[0].contains("\x0158="), "plain confirmation, no error text");
+        assert!(mock_state.is_disconnected());
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // D: a too-high Logout is confirmed too, and not consumed (no queue, no resend: the
+    // gap is recovered at the next Logon).
+    #[test]
+    fn test_too_high_logout_is_confirmed_not_consumed() {
+        let (mut session, mock_state) = make_logged_on_session();
+
+        let flow = session.next_message(make_msg("5", "TARGET", "SENDER", 9));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // D, ordering: the expected-seq Logout's advance happens BEFORE disconnect(), so
+    // reset_on_disconnect has the last word and the session restarts at 1 — advancing
+    // after the reset would leave it expecting 2.
+    #[test]
+    fn test_logout_advance_precedes_reset_on_disconnect() {
+        let (mut session, _) = make_logged_on_session();
+        session.reset_on_disconnect = true;
+
+        let flow = session.next_message(make_msg("5", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // E, regression: same ordering for a rejected Logon. Advanced after disconnect, the
+    // fresh store (target 1) would match seq 1 and be bumped to 2.
+    #[test]
+    fn test_rejected_logon_advance_precedes_reset_on_disconnect() {
+        let (mut session, _) = make_pre_logon_session_with_app(Box::new(RejectingApp));
+        session.reset_on_disconnect = true;
+
+        let flow = session.next_message(make_msg("A", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // E: the consume is guarded by "was it the expected seq" (QFJ). A rejected too-high
+    // Logon must not move the expected seq.
+    #[test]
+    fn test_rejected_too_high_logon_is_not_consumed() {
+        let (mut session, mock_state) = make_pre_logon_session_with_app(Box::new(RejectingApp));
+
+        let flow = session.next_message(make_msg("A", "TARGET", "SENDER", 5));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(sent_message_contains(&mock_state.sent()[0], 35, "5"), "still logged out");
+        assert_eq!(session.msg_store.next_target(), 1);
+    }
+
+    // E: if consuming the rejected Logon fails, that's only logged — the Logout with
+    // the reason still goes out and the session still disconnects.
+    #[test]
+    fn test_rejected_logon_advance_failure_still_logs_out() {
+        let (mut session, mock_state) = make_pre_logon_session_with_app(Box::new(RejectingApp));
+        session.msg_store = FailingStore::failing_incr_target();
+
+        let flow = session.next_message(make_msg("A", "TARGET", "SENDER", 1));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"));
+        assert!(mock_state.is_disconnected());
     }
 }

@@ -712,7 +712,7 @@ testable without files, `FileStore` last-but-one.
 - [x] **9.3 — Persist then send** (D5, D3 errors). `send_raw`: stamp seq from the store → finalize →
   `set_and_incr_next_sender` → `responder.send`. Store error → `SendError::Store(..)` to the caller + Logout +
   disconnect. Admin and app messages all stored (D5c); `NotLoggedOn` unchanged (D5d).
-- [ ] **9.4 — Advance the inbound seq after processing** (D2b, D10 code shape). Split `verify_seq_number` into check
+- [x] **9.4 — Advance the inbound seq after processing** (D2b, D10 code shape). Split `verify_seq_number` into check
   (expected / too high / too low) and advance; every handler (Logon, Logout, TestRequest, Heartbeat, app path)
   becomes check → act → advance. Inbound store error → `InboundMsgError::Store` → Logout + disconnect. Too high still
   just logs here (queueing is 9.7).
