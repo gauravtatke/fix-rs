@@ -716,7 +716,7 @@ testable without files, `FileStore` last-but-one.
   (expected / too high / too low) and advance; every handler (Logon, Logout, TestRequest, Heartbeat, app path)
   becomes check → act → advance. Inbound store error → `InboundMsgError::Store` → Logout + disconnect. Too high still
   just logs here (queueing is 9.7).
-- [ ] **9.5 — Inbound PossDup** (D8). Too low + 43=Y → discard (no seq change, no callback); 43=Y at expected →
+- [x] **9.5 — Inbound PossDup** (D8). Too low + 43=Y → discard (no seq change, no callback); 43=Y at expected →
   process; OrigSendingTime > SendingTime → Reject 373=10 tag 122 + Logout; missing 122 → accept (lenient);
   SequenceReset exempt. Too low without 43=Y stays fatal.
 - [ ] **9.6 — Answer a ResendRequest** (D7, D10c). New handler for inbound 35=2: walk the stored range; app → resend

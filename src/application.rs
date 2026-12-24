@@ -50,6 +50,12 @@ pub trait Application: Send {
 
 pub struct DefaultApplication;
 
+impl Default for DefaultApplication {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DefaultApplication {
     pub fn new() -> Self {
         Self

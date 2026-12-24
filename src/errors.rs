@@ -40,8 +40,8 @@ pub enum SessionRejectError {
     SignatureProblem,
     #[error("CompID problem")]
     CompIdProblem,
-    #[error("SendingTime accuracy problem")]
-    SendingTimeAccuracyProblem,
+    #[error("SendingTime accuracy problem for tag {tag}")]
+    SendingTimeAccuracyProblem { tag: u32 },
     #[error("Invalid message type")]
     InvalidMessageType,
     #[error("XML validation error")]
@@ -90,7 +90,7 @@ impl SessionRejectError {
             SessionRejectError::DecryptionProblem => 7,
             SessionRejectError::SignatureProblem => 8,
             SessionRejectError::CompIdProblem => 9,
-            SessionRejectError::SendingTimeAccuracyProblem => 10,
+            SessionRejectError::SendingTimeAccuracyProblem { .. } => 10,
             SessionRejectError::InvalidMessageType => 11,
             SessionRejectError::XmlValidationError => 12,
             SessionRejectError::TagAppearsMoreThanOnce { .. } => 13,
@@ -119,7 +119,8 @@ impl SessionRejectError {
             | SessionRejectError::TagSpecifiedOutOfOrder { tag }
             | SessionRejectError::RepeatingGroupsOutOfOrder { tag }
             | SessionRejectError::IncorrectNumInGroupCountForRepeatingGroup { tag }
-            | SessionRejectError::NonDataFieldIncludeSOHChar { tag } => Some(*tag),
+            | SessionRejectError::NonDataFieldIncludeSOHChar { tag }
+            | SessionRejectError::SendingTimeAccuracyProblem { tag } => Some(*tag),
             _ => None,
         }
     }
@@ -192,7 +193,7 @@ pub enum ConfigParseError {
     ValidationFailed { msg: String },
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, PartialEq)]
 pub enum FieldError {
     #[error("Tag not found: {tag}")]
     TagNotFound { tag: u32 },
@@ -215,8 +216,8 @@ pub enum TypedError {
 // Error>. Distinct from SessionRejectReason, which covers FIX-level Reject(3)
 // reasons produced during message *parsing* (before a Message exists).
 //
-// The first block are native session-verification failures; the last three are
-// foreign errors folded in via #[from] so `?` converts them automatically:
+// The first block are native session-verification failures; the #[from] ones below
+// are other error types folded in so `?` converts them automatically:
 #[derive(Debug, thiserror::Error)]
 pub enum InboundMsgError {
     #[error("BeginString mismatch: expected {expected} got {received}")]
@@ -230,8 +231,6 @@ pub enum InboundMsgError {
     },
     #[error("MsgSeqNum too low: received {received} expected {expected}")]
     SeqNumTooLow { received: u32, expected: u32 },
-    #[error("Missing header field tag={tag}")]
-    MissingHeaderField { tag: u32 },
     #[error("Not in session time")]
     OutOfSessionTime,
     // App vetoed the logon in on_admin_msg_received. Self-contained (carries its
@@ -249,6 +248,18 @@ pub enum InboundMsgError {
     // since the Logout would be persisted through the same failing store.
     #[error(transparent)]
     Store(#[from] StoreError),
+    // A RECOVERABLE session-level violation found by the session's own checks (e.g. a
+    // missing/malformed header field): Reject(3) with this reason, keep the connection.
+    // The wrapper decides the reaction, not the reason inside — so #[from] means any
+    // `?` on a SessionRejectError becomes "Reject and continue". A reason that must
+    // end the session gets its own variant instead (see SendingTimeAccuracyProblem).
+    #[error(transparent)]
+    Reject(#[from] SessionRejectError),
+    // PossDupFlag=Y with OrigSendingTime(122) > SendingTime(52) (D8c). Its own variant,
+    // not Reject(..): the spec wants a Reject 373=10 AND a Logout. `seq` is the
+    // offending message's MsgSeqNum, for the advance-if-expected decision.
+    #[error("Sending time (tag 122) accuracy problem. Seq {seq}")]
+    SendingTimeAccuracyProblem { seq: u32 },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

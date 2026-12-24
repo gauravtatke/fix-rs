@@ -8,7 +8,6 @@ pub(crate) mod state;
 pub use id::*;
 pub use settings::*;
 
-use crate::MessageStore;
 use crate::application::Application;
 use crate::core::dictionary::DataDictionary;
 use crate::core::message::{self, Message};
@@ -16,7 +15,8 @@ use crate::errors::{
     BusinessMsgReject, InboundMsgError, RejectLogon, SendError, SessionRejectError, StoreError,
 };
 use crate::session::schedule::SessionSchedule;
-use chrono::Utc;
+use crate::{MessageStore, convert};
+use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters, Setters};
 use log::{error, info, warn};
 use state::SessionState;
@@ -30,11 +30,26 @@ use std::time::Instant;
 // Too high is a normal protocol event (a gap), not a failure — the handler still
 // acts (e.g. completes a Logon, D10a) — so it travels in Ok and every handler must
 // say what it does with it. Carried to advance_target once the message is handled.
-// 9.5 adds a variant for a too-low PossDupFlag=Y duplicate (discard, not fatal).
+// PossDupDuplicate: too low but PossDupFlag=Y — a resend we already processed. Not
+// fatal: handlers discard it (no app callback, no reply, no advance), except Logon,
+// which turns it back into SeqNumTooLow. Carries the numbers for that.
 #[derive(Debug, PartialEq)]
 pub(crate) enum SeqCheck {
     TooHigh { expected: u32, received: u32 },
     Expected,
+    PossDupDuplicate { expected: u32, received: u32 },
+}
+
+// Reads a UTCTimestamp header field for the session's own checks. The parser does
+// not validate timestamp formats (validate_tag_value_for_type accepts UTCTimestamp
+// as-is), so this is where a malformed one is caught: absent → RequiredTagMissing
+// (Reject 373=1), unparseable → IncorrectDataFormatForValue (Reject 373=6).
+fn header_timestamp(msg: &Message, tag: u32) -> Result<DateTime<Utc>, SessionRejectError> {
+    let raw = msg
+        .get_header_field::<String>(tag)
+        .map_err(|_| SessionRejectError::RequiredTagMissing { tag })?;
+    convert::parse_fix_utc_timestamp(&raw, tag)
+        .map_err(|_| SessionRejectError::IncorrectDataFormatForValue { tag })
 }
 
 #[derive(CopyGetters, Getters, Setters)]
@@ -222,7 +237,9 @@ impl Session {
 
     // Inbound-side handler for a well-formed-but-invalid message: send a Reject
     // and advance the *target* sequence number, since the offending message was
-    // received (and consumed) even though it was rejected. The target-seq bump
+    // received (and consumed) even though it was rejected. Advances ONLY if it was
+    // the expected seq (as QFJ): a too-low message is already behind the target, and
+    // a too-high one must not skip the gap before it. The target-seq bump
     // lives here — inbound bookkeeping, like the handlers' advance_target — rather
     // than in generate_reject, which stays a pure outbound builder like its siblings.
     // It comes AFTER the Reject is sent (answered → consumed), as everywhere in D2b.
@@ -234,7 +251,9 @@ impl Session {
         self.generate_reject(seq_num, reason)?;
         // An INBOUND store failure, carried as SendError::Store: the caller
         // (reject_or_disconnect) reacts to both the same way — disconnect, no Logout.
-        self.msg_store.incr_next_target()?;
+        if seq_num == self.msg_store.next_target() {
+            self.msg_store.incr_next_target()?;
+        }
         Ok(())
     }
 
@@ -467,7 +486,7 @@ impl Session {
     fn verify_msg(&mut self, msg: &Message) -> Result<(), InboundMsgError> {
         let begin_string = msg
             .get_header_field::<String>(8)
-            .map_err(|_| InboundMsgError::MissingHeaderField { tag: 8 })?;
+            .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 8 })?;
         if self.id.begin_string() != &begin_string {
             return Err(InboundMsgError::BeginStringMismatch {
                 expected: self.id.begin_string().clone(),
@@ -475,7 +494,7 @@ impl Session {
             });
         }
         let msg_type =
-            msg.get_msg_type().map_err(|_| InboundMsgError::MissingHeaderField { tag: 35 })?;
+            msg.get_msg_type().map_err(|_| SessionRejectError::RequiredTagMissing { tag: 35 })?;
         self.state.last_received_time = Instant::now();
         self.state.test_request_counter = 0;
         if !self.valid_logon_state(msg_type.as_str()) {
@@ -485,10 +504,10 @@ impl Session {
         }
         let sender_compid = msg
             .get_header_field::<String>(49)
-            .map_err(|_| InboundMsgError::MissingHeaderField { tag: 49 })?;
+            .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 49 })?;
         let target_compid = msg
             .get_header_field::<String>(56)
-            .map_err(|_| InboundMsgError::MissingHeaderField { tag: 56 })?;
+            .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 56 })?;
         if !self.id.sender_comp_id().eq(&target_compid)
             || !self.id.target_comp_id().eq(&sender_compid)
         {
@@ -500,29 +519,81 @@ impl Session {
         Ok(())
     }
 
-    // Checks MsgSeqNum against the expected target seq. CHECK ONLY — it never
-    // advances (D2b): the handler advances via advance_target after the message is
-    // fully handled. Too low → Err (fatal); too high → Ok(TooHigh) + warn; equal →
-    // Ok(Expected). Missing/unparseable 34 → MissingHeaderField (a Reject).
-    fn verify_seq_number(&mut self, msg: &Message) -> Result<SeqCheck, InboundMsgError> {
+    // The inbound check step of every handler except Logout (D10b). Reads 34 and 43
+    // once, then runs both checks — the seq check FIRST (too low without 43=Y is
+    // fatal before anything else), the PossDup time check SECOND and on every seq
+    // (D8c applies at the expected seq too). The returned SeqCheck is the only input
+    // to the handler's discard / advance decision; verify_poss_dup only passes or fails.
+    fn verify_seq_and_poss_dup(&self, msg: &Message) -> Result<SeqCheck, InboundMsgError> {
         let incoming_seq_num = msg
             .get_header_field::<u32>(34)
-            .map_err(|_| InboundMsgError::MissingHeaderField { tag: 34 })?;
+            .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 34 })?;
+        let poss_dup = msg
+            .get_header_field::<String>(43)
+            .and_then(|s| convert::parse_fix_bool(&s, 43))
+            .unwrap_or(false);
+        let seq_check = self.verify_seq_number(incoming_seq_num, poss_dup)?;
+        self.verify_poss_dup(incoming_seq_num, poss_dup, msg)?;
+        Ok(seq_check)
+    }
+
+    // Checks MsgSeqNum against the expected target seq. CHECK ONLY — it never
+    // advances (D2b): the handler advances via advance_target after the message is
+    // fully handled. Too low → Err (fatal) unless PossDupFlag=Y, then
+    // Ok(PossDupDuplicate) — a resend of one we already processed (D8a, spec Vol 2
+    // test 2e); too high → Ok(TooHigh) + warn; equal → Ok(Expected).
+    fn verify_seq_number(
+        &self,
+        incoming_seq: u32,
+        poss_dup: bool,
+    ) -> Result<SeqCheck, InboundMsgError> {
         let expected = self.msg_store.next_target();
-        if incoming_seq_num > expected {
-            warn!("message seq num {} exceeds expected {}", incoming_seq_num, expected);
+        if incoming_seq > expected {
+            warn!("message seq num {} exceeds expected {}", incoming_seq, expected);
             return Ok(SeqCheck::TooHigh {
                 expected,
-                received: incoming_seq_num,
+                received: incoming_seq,
             });
         }
-        if incoming_seq_num < expected {
-            return Err(InboundMsgError::SeqNumTooLow {
-                received: incoming_seq_num,
-                expected,
-            });
+        if incoming_seq < expected {
+            warn!("message seq num {} too low, expected {}", incoming_seq, expected);
+            return if !poss_dup {
+                Err(InboundMsgError::SeqNumTooLow {
+                    received: incoming_seq,
+                    expected,
+                })
+            } else {
+                Ok(SeqCheck::PossDupDuplicate {
+                    expected,
+                    received: incoming_seq,
+                })
+            };
         }
         Ok(SeqCheck::Expected)
+    }
+
+    // PossDupFlag=Y sanity check (D8c, spec Vol 2 test 2f): a resend can't have been
+    // originally sent AFTER it was resent, so OrigSendingTime(122) > SendingTime(52)
+    // means a broken clock/engine → SendingTimeAccuracyProblem (Reject 373=10 on
+    // 371=122, then Logout). Equal is fine: a resend within the same second.
+    // TODO(9.8): SequenceReset (35=4) is exempt (as QFJ) — skip this check for it.
+    fn verify_poss_dup(
+        &self,
+        incoming_seq: u32,
+        poss_dup: bool,
+        msg: &Message,
+    ) -> Result<(), InboundMsgError> {
+        // Absent 122 is accepted (D8d, QFJ RequiresOrigSendingTime=N): some engines
+        // omit it. A PRESENT but malformed 122 is not "omitted" → Reject 373=6.
+        if !poss_dup || !msg.has_header_field(122) {
+            return Ok(());
+        }
+        let original_sending_time = header_timestamp(msg, 122)?;
+        let curr_sending_time = header_timestamp(msg, 52)?;
+        if original_sending_time > curr_sending_time {
+            return Err(InboundMsgError::SendingTimeAccuracyProblem { seq: incoming_seq });
+        }
+        Ok(())
     }
 
     // The last step of every inbound handler: check → act → ADVANCE (D2b,
@@ -536,6 +607,9 @@ impl Session {
             // TODO(9.7): queue the message + ResendRequest (D6/D10). No advance: the
             // expected seq moves only as the gap is filled, never past a missing one.
             SeqCheck::TooHigh { .. } => Ok(()),
+            // Already behind the target. Handlers discard before reaching here; Ok, not
+            // a panic, so a future handler that forgets can't poison the session mutex.
+            SeqCheck::PossDupDuplicate { .. } => Ok(()),
         }
     }
 
@@ -546,7 +620,7 @@ impl Session {
     // advance (the advance is skipped if dispatch fails, so the message isn't consumed).
     fn route_message(&mut self, mut msg: Message) -> Result<(), InboundMsgError> {
         let msg_type =
-            msg.get_msg_type().map_err(|_| InboundMsgError::MissingHeaderField { tag: 35 })?;
+            msg.get_msg_type().map_err(|_| SessionRejectError::RequiredTagMissing { tag: 35 })?;
         match msg_type.as_str() {
             "A" => self.next_logon(&mut msg),
             "5" => self.next_logout(&mut msg),
@@ -554,7 +628,11 @@ impl Session {
             "0" => self.next_heartbeat(&mut msg),
             _ => {
                 self.verify_msg(&msg)?;
-                let seq_check = self.verify_seq_number(&msg)?;
+                let seq_check = self.verify_seq_and_poss_dup(&msg)?;
+                // Discard AFTER verify_poss_dup: a too-low dup with a bad 122 still gets Reject + Logout (D8c).
+                if matches!(seq_check, SeqCheck::PossDupDuplicate { .. }) {
+                    return Ok(());
+                }
                 self.dispatch_to_app(&msg_type, msg)?;
                 self.advance_target(seq_check)?;
                 Ok(())
@@ -584,10 +662,10 @@ impl Session {
             // disconnect(), whose reset_on_disconnect would otherwise be undone by it.
             // Otherwise the counterparty's next Logon looks too high → a pointless gap.
             InboundMsgError::LogonRejected(_) => {
-                if seq == self.msg_store.next_target() {
-                    if let Err(e) = self.msg_store.incr_next_target() {
-                        warn!("{} advance after rejected Logon failed: {}", self.id, e)
-                    }
+                if seq == self.msg_store.next_target()
+                    && let Err(e) = self.msg_store.incr_next_target()
+                {
+                    warn!("{} advance after rejected Logon failed: {}", self.id, e)
                 }
                 self.logout_and_disconnect(&err_str);
                 ControlFlow::Break(())
@@ -602,15 +680,16 @@ impl Session {
                 self.disconnect();
                 ControlFlow::Break(())
             }
-            // Recoverable: a required field was missing/unparseable. Reject and keep
-            // the connection. reject_message also advances the target seq (the bad
-            // message was still consumed); advance_target never ran on this path,
-            // so the seq is bumped exactly once.
-            InboundMsgError::MissingHeaderField { tag } => {
+            // Recoverable: the session's own checks found a session-level violation
+            // (e.g. a header field missing → 373=1, malformed → 373=6). Reject with
+            // that reason and keep the connection. reject_message advances the target
+            // only if this was the expected seq (the bad message was still consumed);
+            // advance_target never ran on this path, so never twice.
+            InboundMsgError::Reject(reason) => {
                 // Log the reason at the session layer for troubleshooting — the
                 // outgoing Reject only carries the tag-373 code, not this text.
                 warn!("{} rejecting message: {}", self.id, err);
-                self.reject_or_disconnect(seq, SessionRejectError::RequiredTagMissing { tag: *tag })
+                self.reject_or_disconnect(seq, reason.clone())
             }
             // Fatal: unrecoverable session-level breakage. Log out with the reason as
             // Text(58) so the counterparty sees why, then disconnect.
@@ -628,6 +707,20 @@ impl Session {
             // disconnect_on_send_failure.
             InboundMsgError::Store(_) | InboundMsgError::SendErr(_) => {
                 self.disconnect_on_send_failure(&err);
+                ControlFlow::Break(())
+            }
+            // Fatal, but the spec (Vol 2 test 2f) wants BOTH: Reject 373=10 on tag 122
+            // first, then Logout. reject_message advances only if it was the expected
+            // seq. If the Reject can't be persisted/sent, it's our side that broke →
+            // no Logout (same failing store), as in the arm above.
+            InboundMsgError::SendingTimeAccuracyProblem { seq } => {
+                match self.reject_message(
+                    *seq,
+                    SessionRejectError::SendingTimeAccuracyProblem { tag: 122 },
+                ) {
+                    Ok(_) => self.logout_and_disconnect(&err_str),
+                    Err(e) => self.disconnect_on_send_failure(&e),
+                }
                 ControlFlow::Break(())
             }
         }
@@ -681,7 +774,13 @@ impl Session {
         // stale value from a prior connection must not make an acceptor echo 141=Y.
         self.state.reset_received = reset_requested;
         self.verify_msg(msg)?;
-        let seq_check = self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_and_poss_dup(msg)?;
+        // A too-low Logon is fatal even with PossDupFlag=Y: discarding it would leave
+        // the connection up but never logged on. Not logged on yet → the pre-logon gate
+        // makes this a silent disconnect, same as a too-low Logon without 43=Y.
+        if let SeqCheck::PossDupDuplicate { expected, received } = seq_check {
+            return Err(InboundMsgError::SeqNumTooLow { received, expected });
+        }
         // Acceptor adopts the initiator's HeartBtInt (FIX: one value, set by the
         // initiator). u32 rejects negative / oversized values; checked before the app.
         if !self.state.is_initiator {
@@ -705,7 +804,11 @@ impl Session {
     // No response.
     fn next_heartbeat(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         self.verify_msg(msg)?;
-        let seq_check = self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_and_poss_dup(msg)?;
+        // Discard AFTER verify_poss_dup: a too-low dup with a bad 122 still gets Reject + Logout (D8c).
+        if matches!(seq_check, SeqCheck::PossDupDuplicate { .. }) {
+            return Ok(());
+        }
         self.app.on_admin_msg_received(&self.id, msg)?;
         self.advance_target(seq_check)?;
         Ok(())
@@ -715,7 +818,11 @@ impl Session {
     // then advances — a reply that can't be sent leaves the TestRequest unconsumed.
     fn next_test_request(&mut self, msg: &mut Message) -> Result<(), InboundMsgError> {
         self.verify_msg(msg)?;
-        let seq_check = self.verify_seq_number(msg)?;
+        let seq_check = self.verify_seq_and_poss_dup(msg)?;
+        // Discard AFTER verify_poss_dup: a too-low dup with a bad 122 still gets Reject + Logout (D8c).
+        if matches!(seq_check, SeqCheck::PossDupDuplicate { .. }) {
+            return Ok(());
+        }
         self.app.on_admin_msg_received(&self.id, msg)?;
         let test_req_id = msg.get_body_field::<String>(112).ok();
         self.generate_heartbeat(test_req_id.as_deref())?;
@@ -735,15 +842,26 @@ impl Session {
         // Deliberately NOT the check → act → advance_target shape of the other handlers:
         //  - No `?` on the check. A too-low Logout is not fatal and reaches the app like
         //    any other; with `?` we'd answer the counterparty's goodbye with our own
-        //    Logout "MsgSeqNum too low" and never confirm theirs. The Err (too low /
-        //    missing 34) is discarded on purpose — it only means "not the expected seq".
+        //    Logout "MsgSeqNum too low" and never confirm theirs. Its Err is discarded on
+        //    purpose — it only means "not the expected seq". (A MISSING 34 still `?`s
+        //    to a Reject 373=1: a message without MsgSeqNum is malformed, Logout or not.)
+        //  - No PossDup / OrigSendingTime(122) check (verify_poss_dup) either: a Logout
+        //    is honoured whatever its header says.
         //  - Too high is not queued (no 9.7 path). The spec asks for a ResendRequest
         //    before the confirming Logout, but the counterparty usually drops the
         //    connection right after its Logout, cutting the resend off; the gap is
         //    recovered at the next Logon instead (D10a), since the store keeps the seqs.
         //  - So advance_target doesn't fit: there is no TooHigh handling here, only
         //    "advance if it is exactly the expected one", done inline below.
-        let is_expected_seq = matches!(self.verify_seq_number(msg), Ok(SeqCheck::Expected));
+        let incoming_seq_num = msg
+            .get_header_field::<u32>(34)
+            .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 34 })?;
+        let poss_dup = msg
+            .get_header_field::<String>(43)
+            .and_then(|s| convert::parse_fix_bool(&s, 43))
+            .unwrap_or(false);
+        let is_expected_seq =
+            matches!(self.verify_seq_number(incoming_seq_num, poss_dup), Ok(SeqCheck::Expected));
         self.app.on_admin_msg_received(&self.id, msg)?;
         info!("{} event: Logout received", self.id);
         if !self.state.logout_sent {
@@ -1192,21 +1310,57 @@ mod session_tests {
         assert!(session.verify_msg(&msg).is_err());
     }
 
+    // Too low without PossDupFlag=Y: fatal (spec Vol 2 test 2c).
     #[test]
     fn test_verify_seq_number_rejects_low_seq_num() {
         let (mut session, _) = make_session();
         session.msg_store.set_next_target(5).unwrap();
-        let msg = make_msg("D", "TARGET", "SENDER", 3);
-        assert!(session.verify_seq_number(&msg).is_err());
+        assert!(matches!(
+            session.verify_seq_number(3, false),
+            Err(InboundMsgError::SeqNumTooLow {
+                received: 3,
+                expected: 5
+            })
+        ));
+    }
+
+    // Too low WITH PossDupFlag=Y: a resend we already processed — Ok, not fatal,
+    // carrying both numbers (Logon turns it back into SeqNumTooLow with them).
+    #[test]
+    fn test_verify_seq_number_too_low_poss_dup_is_duplicate() {
+        let (mut session, _) = make_session();
+        session.msg_store.set_next_target(5).unwrap();
+        assert_eq!(
+            session.verify_seq_number(3, true).unwrap(),
+            SeqCheck::PossDupDuplicate {
+                expected: 5,
+                received: 3
+            }
+        );
+    }
+
+    // PossDupFlag only changes the too-low outcome: at the expected seq and too high
+    // it's the same answer as without it.
+    #[test]
+    fn test_verify_seq_number_poss_dup_ignored_unless_too_low() {
+        let (mut session, _) = make_session();
+        session.msg_store.set_next_target(5).unwrap();
+        assert_eq!(session.verify_seq_number(5, true).unwrap(), SeqCheck::Expected);
+        assert_eq!(
+            session.verify_seq_number(9, true).unwrap(),
+            SeqCheck::TooHigh {
+                expected: 5,
+                received: 9
+            }
+        );
     }
 
     // Too high is not an error: it comes back in Ok, with both numbers for 9.7.
     #[test]
     fn test_verify_seq_number_too_high_is_ok_too_high() {
-        let (mut session, _) = make_session();
-        let msg = make_msg("D", "TARGET", "SENDER", 10);
+        let (session, _) = make_session();
         assert_eq!(
-            session.verify_seq_number(&msg).unwrap(),
+            session.verify_seq_number(10, false).unwrap(),
             SeqCheck::TooHigh {
                 expected: 1,
                 received: 10
@@ -1217,10 +1371,8 @@ mod session_tests {
     // D2b: verify_seq_number only CHECKS. The advance is the handler's last step.
     #[test]
     fn test_verify_seq_number_expected_does_not_advance() {
-        let (mut session, _) = make_session();
-        let msg = make_msg("D", "TARGET", "SENDER", 1);
-
-        assert_eq!(session.verify_seq_number(&msg).unwrap(), SeqCheck::Expected);
+        let (session, _) = make_session();
+        assert_eq!(session.verify_seq_number(1, false).unwrap(), SeqCheck::Expected);
         assert_eq!(session.msg_store.next_target(), 1, "check only, no advance");
     }
 
@@ -2111,7 +2263,7 @@ mod session_tests {
             SessionRejectError::DecryptionProblem,
             SessionRejectError::SignatureProblem,
             SessionRejectError::CompIdProblem,
-            SessionRejectError::SendingTimeAccuracyProblem,
+            SessionRejectError::SendingTimeAccuracyProblem { tag: 122 },
             SessionRejectError::InvalidMessageType,
             SessionRejectError::XmlValidationError,
             SessionRejectError::TagAppearsMoreThanOnce { tag: 55 },
@@ -3790,5 +3942,386 @@ mod session_tests {
         assert_eq!(sent.len(), 1);
         assert!(sent_message_contains(&sent[0], 35, "5"));
         assert!(mock_state.is_disconnected());
+    }
+
+    // --- 9.5: inbound PossDupFlag (D8; spec Vol 2 test case 2, rows c/e/f/g) ---
+    //
+    // Input axes: PossDupFlag(43) Y / absent / N × MsgSeqNum too low / expected / too
+    // high × OrigSendingTime(122) earlier / equal / later than SendingTime(52) / absent /
+    // malformed × handler (app, Heartbeat, TestRequest, Logon, Logout). Classes:
+    //   A. too low + 43=Y, 122 ok or absent → discarded quietly: no callback, no reply,
+    //      no advance (D8a). Too low + 43=N → still fatal (2c).
+    //   B. 43=Y at the expected seq, 122 ≤ 52 or absent → processed normally (D8b/D8d).
+    //      Equal is the boundary: a resend within the same second is fine.
+    //   C. 43=Y, 122 > 52 → Reject 373=10 on 371=122, then Logout (D8c) — on ANY seq;
+    //      advance only if expected. The check runs BEFORE the discard (a too-low
+    //      duplicate with a bad 122 is not discarded quietly).
+    //   D. 43=Y with a malformed 122 / malformed or missing 52 → recoverable Reject
+    //      373=6 / 373=1 (the parser doesn't validate timestamps).
+    //   E. must-not-fire: without 43=Y, 122 is never looked at.
+    //   F. Logon: too low + 43=Y is still fatal (discarding would strand the session).
+    //   G. Logout: exempt from the PossDup check (D10b: no checks on a Logout).
+    // Not covered: SequenceReset's exemption (9.8 — no 35=4 handler yet).
+
+    const SENDING_TIME: &str = "20261222-10:00:05.000";
+    const ORIG_EARLIER: &str = "20261222-10:00:00.000";
+    const ORIG_LATER: &str = "20261222-10:00:09.000";
+
+    // A message with PossDupFlag=Y and SendingTime(52) = SENDING_TIME, plus
+    // OrigSendingTime(122) if given. A TestRequest also gets its TestReqID(112).
+    fn poss_dup_msg(msg_type: &str, seq: u32, orig_sending_time: Option<&str>) -> Message {
+        let mut msg = make_msg(msg_type, "TARGET", "SENDER", seq);
+        msg.set_header_field(43, "Y");
+        msg.set_header_field(52, SENDING_TIME);
+        if let Some(t) = orig_sending_time {
+            msg.set_header_field(122, t);
+        }
+        if msg_type == "1" {
+            msg.set_body_field(112, "TR1");
+        }
+        msg
+    }
+
+    // Logged on, expecting inbound seq 5 — so 3 is too low, 5 expected, 9 too high.
+    fn session_expecting_5() -> (Session, MockState, AppSpy) {
+        let (mut session, mock_state, spy) = make_logged_on_session_spy();
+        session.msg_store.set_next_target(5).unwrap();
+        (session, mock_state, spy)
+    }
+
+    fn assert_sending_time_reject_then_logout(sent: &VecDeque<String>, ref_seq: &str) {
+        assert_eq!(sent.len(), 2, "Reject then Logout, nothing else");
+        assert!(sent_message_contains(&sent[0], 35, "3"), "first a Reject");
+        assert!(sent_message_contains(&sent[0], 373, "10"), "SendingTime accuracy problem");
+        assert!(sent_message_contains(&sent[0], 371, "122"), "RefTagID = OrigSendingTime");
+        assert!(sent_message_contains(&sent[0], 45, ref_seq), "RefSeqNum");
+        assert!(sent_message_contains(&sent[1], 35, "5"), "then a Logout");
+    }
+
+    // A: an app-message resend we already processed — dropped, the app never sees it.
+    #[test]
+    fn test_poss_dup_too_low_app_msg_is_discarded() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 3, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(mock_state.sent().is_empty(), "no reply of any kind");
+        assert!(!spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5, "no advance");
+        assert!(!mock_state.is_disconnected());
+    }
+
+    // A: a duplicate TestRequest was answered the first time — no second Heartbeat.
+    #[test]
+    fn test_poss_dup_too_low_test_request_gets_no_heartbeat() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("1", 3, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(!spy.calls().contains(&"from_admin".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // A: same for a Heartbeat — not even the admin callback.
+    #[test]
+    fn test_poss_dup_too_low_heartbeat_is_discarded() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("0", 3, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(!spy.calls().contains(&"from_admin".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // A + D8d: no OrigSendingTime is lenient — still just a duplicate, discarded.
+    #[test]
+    fn test_poss_dup_too_low_without_orig_sending_time_is_discarded() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 3, None));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(!spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // A, negative: an explicit 43=N is not a resend — too low stays fatal (spec 2c).
+    #[test]
+    fn test_poss_dup_n_too_low_is_still_fatal() {
+        let (mut session, mock_state, _) = session_expecting_5();
+        let mut msg = poss_dup_msg("D", 3, Some(ORIG_EARLIER));
+        msg.set_header_field(43, "N");
+
+        let flow = session.next_message(msg);
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"), "Logout, no Reject");
+        assert!(mock_state.is_disconnected());
+    }
+
+    // B: a resend at the expected seq is processed and consumed like any message.
+    #[test]
+    fn test_poss_dup_at_expected_seq_is_processed() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_app".to_string()));
+        assert!(mock_state.sent().is_empty(), "no Reject");
+        assert_eq!(session.msg_store.next_target(), 6);
+    }
+
+    // B, boundary: OrigSendingTime == SendingTime (resent within the same instant) is
+    // NOT "later" — must be accepted. Catches a `>=` in place of `>`.
+    #[test]
+    fn test_poss_dup_orig_sending_time_equal_is_accepted() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, Some(SENDING_TIME)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_app".to_string()));
+        assert!(mock_state.sent().is_empty());
+        assert_eq!(session.msg_store.next_target(), 6);
+    }
+
+    // B + D8d: 43=Y without 122 at the expected seq — accepted (spec 2g would Reject
+    // 373=1; QFJ's lenient default instead).
+    #[test]
+    fn test_poss_dup_without_orig_sending_time_is_accepted() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, None));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_app".to_string()));
+        assert!(mock_state.sent().is_empty());
+        assert_eq!(session.msg_store.next_target(), 6);
+    }
+
+    // B: too high + 43=Y behaves as any too-high message (9.4 interim): processed, not
+    // consumed. PossDupFlag doesn't turn a gap into a discard.
+    #[test]
+    fn test_poss_dup_too_high_is_processed_not_consumed() {
+        let (mut session, _, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 9, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // C: 122 later than 52 at the expected seq → Reject 373=10 (371=122), consumed,
+    // then Logout + disconnect. The app never sees it.
+    #[test]
+    fn test_poss_dup_orig_sending_time_later_rejects_then_logs_out() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_sending_time_reject_then_logout(&mock_state.sent(), "5");
+        assert!(mock_state.is_disconnected());
+        assert!(!spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 6, "expected seq → consumed");
+    }
+
+    // C: the time check runs BEFORE the discard — a too-low duplicate with a bad 122
+    // is not dropped quietly. And it's not consumed: it's already behind the target.
+    #[test]
+    fn test_poss_dup_too_low_with_bad_orig_sending_time_is_not_discarded() {
+        let (mut session, mock_state, _) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 3, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_sending_time_reject_then_logout(&mock_state.sent(), "3");
+        assert_eq!(session.msg_store.next_target(), 5, "too low → no advance");
+    }
+
+    // C: too high with a bad 122 — same reaction, and no advance past the gap.
+    #[test]
+    fn test_poss_dup_too_high_with_bad_orig_sending_time_does_not_advance() {
+        let (mut session, mock_state, _) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 9, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_sending_time_reject_then_logout(&mock_state.sent(), "9");
+        assert_eq!(session.msg_store.next_target(), 5, "too high → no advance");
+    }
+
+    // C on an admin handler: a TestRequest with a bad 122 is not answered with a
+    // Heartbeat — only the Reject and the Logout go out.
+    #[test]
+    fn test_poss_dup_test_request_with_bad_orig_sending_time_gets_no_heartbeat() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("1", 5, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_sending_time_reject_then_logout(&mock_state.sent(), "5");
+        assert!(!spy.calls().contains(&"from_admin".to_string()));
+    }
+
+    // C: the Reject can't be persisted → our side broke: disconnect, no Logout (it
+    // would go through the same failing store).
+    #[test]
+    fn test_poss_dup_bad_orig_sending_time_reject_failure_disconnects_without_logout() {
+        let (mut session, mock_state, _) = session_expecting_5();
+        session.msg_store = FailingStore::failing_set();
+        session.msg_store.set_next_target(5).unwrap();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.sent().is_empty());
+        assert!(mock_state.is_disconnected());
+    }
+
+    // D: a present but malformed 122 is not "omitted" — Reject 373=6 on 371=122, keep
+    // the connection, consume it (expected seq), app doesn't see it.
+    #[test]
+    fn test_poss_dup_malformed_orig_sending_time_is_rejected() {
+        let (mut session, mock_state, spy) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 5, Some("not-a-time")));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "3"));
+        assert!(sent_message_contains(&sent[0], 373, "6"), "incorrect data format");
+        assert!(sent_message_contains(&sent[0], 371, "122"));
+        assert!(!mock_state.is_disconnected());
+        assert!(!spy.calls().contains(&"from_app".to_string()));
+        assert_eq!(session.msg_store.next_target(), 6);
+    }
+
+    // D: same malformed 122 on a too-low duplicate — Rejected (not discarded), and the
+    // Reject does NOT advance the target (reject_message advances only on expected).
+    #[test]
+    fn test_poss_dup_too_low_malformed_orig_sending_time_rejects_without_advance() {
+        let (mut session, mock_state, _) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("D", 3, Some("not-a-time")));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 373, "6"));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // D: a valid 122 but a malformed SendingTime(52) — Reject 373=6 on 371=52. (Before
+    // 9.5 this was an unwrap → panic with the session mutex held.)
+    #[test]
+    fn test_poss_dup_malformed_sending_time_is_rejected() {
+        let (mut session, mock_state, _) = session_expecting_5();
+        let mut msg = poss_dup_msg("D", 5, Some(ORIG_EARLIER));
+        msg.set_header_field(52, "garbage");
+
+        let flow = session.next_message(msg);
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 373, "6"));
+        assert!(sent_message_contains(&sent[0], 371, "52"));
+    }
+
+    // D: a valid 122 but no SendingTime(52) at all — Reject 373=1 on 371=52.
+    #[test]
+    fn test_poss_dup_missing_sending_time_is_rejected() {
+        let (mut session, mock_state, _) = session_expecting_5();
+        let mut msg = make_msg("D", "TARGET", "SENDER", 5);
+        msg.set_header_field(43, "Y");
+        msg.set_header_field(122, ORIG_EARLIER);
+
+        let flow = session.next_message(msg);
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 373, "1"), "required tag missing");
+        assert!(sent_message_contains(&sent[0], 371, "52"));
+    }
+
+    // E, must-not-fire: without 43=Y, 122 is never looked at — neither a later one nor
+    // a malformed one causes a Reject.
+    #[test]
+    fn test_orig_sending_time_ignored_without_poss_dup() {
+        for orig in [ORIG_LATER, "not-a-time"] {
+            let (mut session, mock_state, spy) = session_expecting_5();
+            let mut msg = make_msg("D", "TARGET", "SENDER", 5);
+            msg.set_header_field(52, SENDING_TIME);
+            msg.set_header_field(122, orig);
+
+            let flow = session.next_message(msg);
+
+            assert_eq!(flow, ControlFlow::Continue(()), "122={}", orig);
+            assert!(mock_state.sent().is_empty(), "122={}: no Reject", orig);
+            assert!(spy.calls().contains(&"from_app".to_string()), "122={}", orig);
+            assert_eq!(session.msg_store.next_target(), 6, "122={}", orig);
+        }
+    }
+
+    // F: a too-low Logon is fatal even with 43=Y — a discard would leave the connection
+    // up but never logged on. Pre-logon, so the gate makes it silent (as without 43=Y).
+    #[test]
+    fn test_poss_dup_too_low_logon_is_fatal_not_discarded() {
+        let (mut session, mock_state, spy) = make_session_spy();
+        session.is_active = true;
+        session.msg_store.set_next_target(5).unwrap();
+
+        let flow = session.next_message(poss_dup_msg("A", 3, Some(ORIG_EARLIER)));
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert!(mock_state.is_disconnected());
+        assert!(mock_state.sent().is_empty(), "pre-logon → silent");
+        assert!(!session.state.logon_received);
+        assert!(!spy.calls().contains(&"on_logon".to_string()));
+        assert_eq!(session.msg_store.next_target(), 5);
+    }
+
+    // G: a Logout is exempt from the PossDup check (D10b: no checks on a Logout) — even
+    // too low with a bad 122, the counterparty's goodbye is confirmed, not Rejected.
+    #[test]
+    fn test_poss_dup_logout_with_bad_orig_sending_time_is_still_confirmed() {
+        let (mut session, mock_state, _) = session_expecting_5();
+
+        let flow = session.next_message(poss_dup_msg("5", 3, Some(ORIG_LATER)));
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = mock_state.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent_message_contains(&sent[0], 35, "5"), "our Logout, no Reject");
+        assert!(mock_state.is_disconnected());
+        assert_eq!(session.msg_store.next_target(), 5, "too low → not consumed");
+    }
+
+    // reject_message consumes the rejected message only if it was the expected seq
+    // (as QFJ) — a too-low one is already behind the target, a too-high one must not
+    // skip the gap. (The expected case is test_reject_message_sends_reject_and_advances…)
+    #[test]
+    fn test_reject_message_advances_only_at_expected_seq() {
+        for seq in [3, 9] {
+            let (mut session, mock_state, _) = session_expecting_5();
+
+            session.reject_message(seq, SessionRejectError::UndefinedTag { tag: 9999 }).unwrap();
+
+            assert_eq!(mock_state.sent().len(), 1, "seq {}: the Reject still goes out", seq);
+            assert_eq!(session.msg_store.next_target(), 5, "seq {}: no advance", seq);
+        }
     }
 }
