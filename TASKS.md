@@ -719,7 +719,7 @@ testable without files, `FileStore` last-but-one.
 - [x] **9.5 — Inbound PossDup** (D8). Too low + 43=Y → discard (no seq change, no callback); 43=Y at expected →
   process; OrigSendingTime > SendingTime → Reject 373=10 tag 122 + Logout; missing 122 → accept (lenient);
   SequenceReset exempt. Too low without 43=Y stays fatal.
-- [ ] **9.6 — Answer a ResendRequest** (D7, D10c). New handler for inbound 35=2: walk the stored range; app → resend
+- [x] **9.6 — Answer a ResendRequest** (D7, D10c). New handler for inbound 35=2: walk the stored range; app → resend
   with 43=Y / 122 / new 52, body untouched, straight to the responder; Reject resent; admin runs → one GapFill each;
   app veto via `on_app_msg_sending` on a copy (`DonotSend` → GapFill); unparseable stored message → GapFill + error;
   range clamping lenient (D7e); `persist_messages = false` → single GapFill; a 43=Y ResendRequest → no resend

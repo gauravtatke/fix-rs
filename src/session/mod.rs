@@ -52,6 +52,16 @@ fn header_timestamp(msg: &Message, tag: u32) -> Result<DateTime<Utc>, SessionRej
         .map_err(|_| SessionRejectError::IncorrectDataFormatForValue { tag })
 }
 
+// The MsgSeqNum(34) of an outbound message, read from the message itself (not
+// store.next_sender()) so the store and the logs record the number actually on the
+// wire. Every outbound message has one: initialize_header stamps it, and a resend
+// keeps its stored one. It can only be missing if an on_*_msg_sending hook (which
+// gets &mut Message) removed or garbled it — an application bug, hence the panic.
+fn outbound_seq_num(msg: &Message) -> u32 {
+    msg.get_header_field::<u32>(34)
+        .expect("outbound message has MsgSeqNum(34); an on_*_msg_sending hook removed it")
+}
+
 #[derive(CopyGetters, Getters, Setters)]
 pub struct Session {
     #[getset(get = "pub")]
@@ -89,6 +99,18 @@ fn is_admin_msg_type(msg_type: &str) -> bool {
     matches!(msg_type, "0" | "1" | "2" | "3" | "4" | "5" | "A")
 }
 
+fn is_app_msg_type(msg_type: &str) -> bool {
+    !is_admin_msg_type(msg_type)
+}
+
+// PossDupFlag(43)=Y? Absent counts as N (spec: "treated as original transmissions").
+// A malformed value can't get here — the parser checks Boolean fields are Y/N.
+fn is_poss_dup(msg: &Message) -> bool {
+    msg.get_header_field::<String>(43)
+        .and_then(|s| convert::parse_fix_bool(&s, 43))
+        .unwrap_or(false)
+}
+
 impl Session {
     pub(crate) fn new(
         id: SessionId,
@@ -117,13 +139,19 @@ impl Session {
     }
 
     // Before logon, only Logon messages are valid. During logout (sent but
-    // not received), only Logout and SequenceReset are accepted.
+    // not received), only Logout, SequenceReset and ResendRequest are accepted.
     fn valid_logon_state(&self, msg_type: &str) -> bool {
         if !self.state.logon_received {
             return matches!(msg_type, "A");
         }
         if self.state.logout_sent && !self.state.logout_received {
-            return matches!(msg_type, "5" | "4");
+            // ResendRequest (2): the counterparty may find a gap in OUR messages before
+            // confirming our Logout, and we must answer it (spec Vol 2: "This allows the
+            // Logout initiator to respond to any ResendRequest message"; "the logout
+            // initiator should not send any messages unless requested to do so by the
+            // logout acceptor via a ResendRequest"). Rejecting it would log out without
+            // ever filling the counterparty's gap.
+            return matches!(msg_type, "5" | "4" | "2");
         }
         true
     }
@@ -323,34 +351,76 @@ impl Session {
         // consume a seq num for a message that never left, to be delivered later via
         // resend — QFJ's persist-while-down, rejected in D5d. Also replaces the old
         // responder.unwrap() panic when a send races a disconnect.
-        let responder = match self.responder {
-            Some(ref responder) => responder,
-            None => return Err(SendError::NotLoggedOn),
-        };
-        msg.set_body_len();
-        msg.set_checksum();
-        // initialize_header always stamps MsgSeqNum(34), so this can only fail if an
-        // on_*_msg_sending hook (which runs between initialize_header and here, with
-        // &mut Message) removed or garbled it — an application bug, hence the panic.
-        // Read from the message, not store.next_sender(), so the store records the
-        // number actually on the wire.
-        let outbound_seq = msg
-            .get_header_field::<u32>(34)
-            .expect("initialize_header stamps MsgSeqNum(34); an on_*_msg_sending hook removed it");
-        let wire = msg.to_string();
-        info!("{} outgoing: {}", self.id, message::wire_display(&wire));
+        if self.responder.is_none() {
+            return Err(SendError::NotLoggedOn);
+        }
+        let outbound_seq = outbound_seq_num(msg);
+        let wire = self.finalize_wire(msg);
         self.msg_store.set_and_incr_next_sender(outbound_seq, &wire)?;
         // A failed socket write needs no rollback: the message is stored and will be
         // resent on request, and the transport detects the dead connection and
-        // disconnects. Log it so the case is visible.
-        if !responder.send(&wire) {
-            warn!(
-                "{} socket write failed for seq {}; stored, resendable on request",
-                self.id, outbound_seq
-            );
+        // disconnects. write_wire logs it so the case is visible.
+        self.write_wire(&wire, outbound_seq);
+        Ok(())
+    }
+
+    // The other outbound exit: puts a message on the wire WITHOUT storing it or
+    // consuming a seq num. Only for messages that carry an already-used seq — a
+    // resent message (its original 34) or a GapFill (the first seq it covers), D7b.
+    // Everything else must go through send_raw, or a seq number would be on the wire
+    // without a stored copy (D5a). Returns whether the socket write succeeded, so a
+    // resend can stop at the first failure instead of writing into a dead socket.
+    fn send_unstored(&mut self, msg: &mut Message) -> Result<bool, SendError> {
+        if self.responder.is_none() {
+            return Err(SendError::NotLoggedOn);
+        }
+        let outbound_seq = outbound_seq_num(msg);
+        let wire = self.finalize_wire(msg);
+        Ok(self.write_wire(&wire, outbound_seq))
+    }
+
+    // Shared by both exits: BodyLength + CheckSum, then the wire string.
+    fn finalize_wire(&self, msg: &mut Message) -> String {
+        msg.set_body_len();
+        msg.set_checksum();
+        let wire = msg.to_string();
+        info!("{} outgoing: {}", self.id, message::wire_display(&wire));
+        wire
+    }
+
+    // Shared by both exits: the socket write. Callers have already checked there is
+    // a responder; a disconnect can't happen in between (we hold &mut self).
+    fn write_wire(&mut self, wire: &str, outbound_seq: u32) -> bool {
+        let sent = self.responder.as_ref().is_some_and(|r| r.send(wire));
+        if !sent {
+            warn!("{} socket write failed for seq {}", self.id, outbound_seq);
         }
         self.state.last_sent_time = Instant::now();
-        Ok(())
+        sent
+    }
+
+    // Builds and sends a SequenceReset-GapFill (35=4, 123=Y) covering [start_seq,
+    // new_seq) in a resend (D7b): 34 = the first skipped seq (what the counterparty
+    // expects next), 36 NewSeqNo = the seq after the run. 43=Y because it answers a
+    // ResendRequest (spec Vol 2 "Resend Request": GapFill with PossDupFlag=Y) — which
+    // also lets the counterparty discard a duplicate GapFill quietly; 122 = 52 because
+    // a new message has no original send time (spec: "set to same value as
+    // SendingTime"). Not stored, no seq consumed → send_unstored. Returns whether it
+    // was written.
+    fn generate_gap_fill(&mut self, start_seq: u32, new_seq: u32) -> Result<bool, SendError> {
+        let mut msg = Message::new();
+        msg.set_header_field(35, "4");
+        self.initialize_header(&mut msg);
+        msg.set_header_field(34, start_seq.to_string()); // not next_sender: reuses the gap's seq
+        msg.set_header_field(43, "Y");
+        let sending_time = msg
+            .get_header_field::<String>(52)
+            .expect("initialize_header just stamped SendingTime(52)");
+        msg.set_header_field(122, sending_time);
+        msg.set_body_field(36, new_seq.to_string());
+        msg.set_body_field(123, "Y");
+        self.app.on_admin_msg_sending(&self.id, &mut msg);
+        self.send_unstored(&mut msg)
     }
 
     // Builds and sends a Logon (MsgType=A) with HeartBtInt.
@@ -528,10 +598,7 @@ impl Session {
         let incoming_seq_num = msg
             .get_header_field::<u32>(34)
             .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 34 })?;
-        let poss_dup = msg
-            .get_header_field::<String>(43)
-            .and_then(|s| convert::parse_fix_bool(&s, 43))
-            .unwrap_or(false);
+        let poss_dup = is_poss_dup(msg);
         let seq_check = self.verify_seq_number(incoming_seq_num, poss_dup)?;
         self.verify_poss_dup(incoming_seq_num, poss_dup, msg)?;
         Ok(seq_check)
@@ -626,6 +693,7 @@ impl Session {
             "5" => self.next_logout(&mut msg),
             "1" => self.next_test_request(&mut msg),
             "0" => self.next_heartbeat(&mut msg),
+            "2" => self.next_resend(&msg),
             _ => {
                 self.verify_msg(&msg)?;
                 let seq_check = self.verify_seq_and_poss_dup(&msg)?;
@@ -856,10 +924,7 @@ impl Session {
         let incoming_seq_num = msg
             .get_header_field::<u32>(34)
             .map_err(|_| SessionRejectError::RequiredTagMissing { tag: 34 })?;
-        let poss_dup = msg
-            .get_header_field::<String>(43)
-            .and_then(|s| convert::parse_fix_bool(&s, 43))
-            .unwrap_or(false);
+        let poss_dup = is_poss_dup(msg);
         let is_expected_seq =
             matches!(self.verify_seq_number(incoming_seq_num, poss_dup), Ok(SeqCheck::Expected));
         self.app.on_admin_msg_received(&self.id, msg)?;
@@ -881,6 +946,121 @@ impl Session {
                 warn!("{} reset after logout failed: {}", self.id, e);
             }
         }
+        Ok(())
+    }
+
+    // Handles inbound ResendRequest (MsgType=2): we are the resender (D7). Same
+    // check → act → advance shape as the other handlers. The act walks our stored
+    // range: app messages and Rejects are resent (D7a/b), everything else — other
+    // admin, a seq missing from the store, a stored message that won't re-parse
+    // (D7d), an app veto (D7c) — is skipped, and each run of skipped seqs becomes ONE
+    // GapFill sent just before the next resent message (plus a trailing one if the
+    // range ends in a run). A too-high ResendRequest is answered too (D10c: waiting
+    // for our own gap first could deadlock both sides, QFJ-673); advance_target then
+    // leaves it unconsumed (TODO(9.7): queue it).
+    fn next_resend(&mut self, resend_req: &Message) -> Result<(), InboundMsgError> {
+        self.verify_msg(resend_req)?;
+        let seq_check = self.verify_seq_and_poss_dup(resend_req)?;
+        // Discard AFTER verify_poss_dup: a too-low dup with a bad 122 still gets Reject + Logout (D8c).
+        if matches!(seq_check, SeqCheck::PossDupDuplicate { .. }) {
+            return Ok(());
+        }
+        self.app.on_admin_msg_received(&self.id, resend_req)?;
+        // D7f (spec Vol 2: "do not initiate gap fill processing based on a resent
+        // ResendRequest"): a PossDup ResendRequest at the expected / too-high seq is
+        // a replay of one we already answered — seq bookkeeping only, no resend.
+        if is_poss_dup(resend_req) {
+            info!("{} PossDup ResendRequest: already answered, not resending", self.id);
+            self.advance_target(seq_check)?;
+            return Ok(());
+        }
+
+        // Range clamping, lenient as QFJ (D7e). N = our next sender seq, so the
+        // highest seq we have sent is N − 1. Present-but-out-of-u32 values (e.g. -1)
+        // pass the parser's i64 SEQNUM check, hence the 373=6 mapping.
+        let next_sender = self.msg_store.next_sender();
+        let begin = resend_req
+            .get_body_field::<u32>(7)
+            .map_err(|_| SessionRejectError::IncorrectDataFormatForValue { tag: 7 })?
+            .max(1); // BeginSeqNo 0 → from 1: nothing is stored at 0
+        let end = match resend_req
+            .get_body_field::<u32>(16)
+            .map_err(|_| SessionRejectError::IncorrectDataFormatForValue { tag: 16 })?
+        {
+            // EndSeqNo 0 means "infinity"; past our last sent seq → clamp to it.
+            n if n == 0 || n >= next_sender => next_sender - 1,
+            n => n,
+        };
+        if begin >= next_sender || begin > end {
+            // Asks only for unsent seqs, or a backwards range: nothing to resend, no
+            // Reject (D7e). Still answered, so still consumed.
+            warn!(
+                "{} ResendRequest for {}..{} (next sender {}): nothing to resend",
+                self.id, begin, end, next_sender
+            );
+            self.advance_target(seq_check)?;
+            return Ok(());
+        }
+
+        // TODO(9.10): persist_messages = false → answer the whole range with one
+        // GapFill(begin → end + 1) instead of walking the store (D11a).
+        // gap_start = the first seq not yet sent or covered by a GapFill. A resendable
+        // message beyond it means the seqs in between were skipped → GapFill them.
+        let mut gap_start = begin;
+        for (seq, wire) in self.msg_store.get(begin, end)? {
+            let mut resend = match Message::from_str(&wire, self.data_dict().as_ref()) {
+                Ok(msg) => msg,
+                Err(e) => {
+                    // Our own outbound is never validated (3.9e), so the first parse
+                    // of it is here. D7d: log, and let the GapFill cover it.
+                    error!("{} stored seq {} failed to re-parse, gap-filling: {e}", self.id, seq);
+                    continue;
+                }
+            };
+            let msg_type = resend.get_msg_type().expect("from_str rejects a message without 35");
+            // Reject is the only admin message that is resent (spec Vol 2, D7a).
+            if is_admin_msg_type(&msg_type) && msg_type != "3" {
+                continue;
+            }
+            // D7b: only the header changes — 43=Y, 122 = the original 52, 52 = now.
+            // 34 and the body go out as stored.
+            let orig_sending_time = resend.get_header_field::<String>(52).expect(
+                "from_str rejects a message without SendingTime(52), a required header field",
+            );
+            resend.set_header_field(43, "Y");
+            resend.set_header_field(122, &orig_sending_time);
+            resend.set_sending_time();
+            // D7c: the app may veto an app-message resend (e.g. an aged order). It sees
+            // the final header (43=Y, 122) but gets a CLONE, so nothing it changes goes
+            // out: only 9/10/43/52/122 may differ on a resend (spec Vol 2). Decided
+            // BEFORE any GapFill is sent: a vetoed seq just joins the current run.
+            // The only on_*_msg_sending call on a resend — none for a resent Reject: the
+            // app saw it when it was first sent, and it may not be modified.
+            if is_app_msg_type(&msg_type)
+                && self.app.on_app_msg_sending(&self.id, &mut resend.clone()).is_err()
+            {
+                info!(
+                    "{} resend of seq {} ({}) vetoed by app, gap-filling",
+                    self.id, seq, msg_type
+                );
+                continue;
+            }
+            // A failed socket write ends the walk (as QFJ): the connection is dead and
+            // the transport will disconnect. The ResendRequest stays unconsumed — its
+            // answer is incomplete (D2b) — and the counterparty asks again after
+            // reconnecting.
+            if seq > gap_start && !self.generate_gap_fill(gap_start, seq)? {
+                return Ok(());
+            }
+            if !self.send_unstored(&mut resend)? {
+                return Ok(());
+            }
+            gap_start = seq + 1;
+        }
+        if gap_start <= end && !self.generate_gap_fill(gap_start, end + 1)? {
+            return Ok(());
+        }
+        self.advance_target(seq_check)?;
         Ok(())
     }
 
@@ -1258,6 +1438,8 @@ mod session_tests {
         session.state.logout_sent = true;
         assert!(session.valid_logon_state("5"));
         assert!(session.valid_logon_state("4"));
+        // 9.6: the logout initiator must still answer a ResendRequest (spec Vol 2).
+        assert!(session.valid_logon_state("2"));
         assert!(!session.valid_logon_state("0"));
         assert!(!session.valid_logon_state("D"));
     }
@@ -4323,5 +4505,544 @@ mod session_tests {
             assert_eq!(mock_state.sent().len(), 1, "seq {}: the Reject still goes out", seq);
             assert_eq!(session.msg_store.next_target(), 5, "seq {}: no advance", seq);
         }
+    }
+
+    // --- 9.6: answering a ResendRequest (D7, D10c) ---
+    //
+    // We are the resender. Setup sends real outbound messages through the engine (so
+    // the store holds genuine wire strings at seqs 1..), then feeds a ResendRequest.
+    // Input axes and classes:
+    //   A. store contents × position: app only / admin only / admin at start, middle,
+    //      end / Reject (the one admin that is resent) / unparseable stored message
+    //      (D7d) / a seq missing from the store → each run of skipped seqs = ONE
+    //      GapFill before the next resent message, plus a trailing one.
+    //   B. what goes out: a resent message keeps 34 + body, gains 43=Y / 122 = original
+    //      52 / new 52, and re-parses (9/10 recomputed); a GapFill is 35=4, 34 = run
+    //      start, 36 = run end + 1, 123=Y, 43=Y, 122 = 52. Invariant (D5a): a resend
+    //      stores nothing and consumes no seq.
+    //   C. range clamping (D7e): EndSeqNo 0 / beyond our last sent / a sub-range;
+    //      BeginSeqNo 0 / ≥ next sender; backwards range; nothing sent yet;
+    //      out-of-u32 BeginSeqNo (passes the parser's i64 check) → Reject 373=6.
+    //   D. app veto (D7c): vetoed seq joins the run — no overlapping GapFills even
+    //      when the veto follows an admin run; the app sees 43=Y + 122 but its edits
+    //      never reach the wire; callbacks: one on_app_msg_sending per app resend,
+    //      none for a resent Reject, on_admin_msg_sending only for GapFills.
+    //   E. the ResendRequest's own seq/flags: expected → consumed; too high → still
+    //      answered, not consumed (D10c); 43=Y → no resend, consumed (D7f); too low +
+    //      43=Y → discarded (9.5).
+    //   F. state: after our Logout is sent, a ResendRequest is still answered.
+    //   G. a socket write fails mid-resend → stop (as QFJ), ResendRequest unconsumed.
+    // Not covered: persist_messages = false (TODO 9.10); a store `get` error (no
+    // FailingStore mode for it — it takes the generic Store → disconnect path).
+
+    #[derive(Clone, Copy)]
+    enum Out {
+        App,     // a BusinessMessageReject (35=j): an app message that re-parses
+        AppVeto, // same, but ResendVetoApp vetoes its RESEND (Text 58 = "VETO")
+        AppBad,  // a bare 35=D: sent fine (outbound isn't validated), won't re-parse
+        Hb,      // Heartbeat
+        Rej,     // session Reject (35=3)
+        Hole,    // a seq consumed with nothing stored
+    }
+
+    fn biz_reject(text: &str) -> Message {
+        let mut m = Message::new();
+        m.set_header_field(35, "j");
+        m.set_body_field(372, "D");
+        m.set_body_field(380, "0");
+        m.set_body_field(58, text);
+        m
+    }
+
+    fn send_outbound(session: &mut Session, outbound: &[Out]) {
+        for out in outbound {
+            match out {
+                Out::App => session.send_app_message(biz_reject("ok")).unwrap(),
+                Out::AppVeto => session.send_app_message(biz_reject("VETO")).unwrap(),
+                Out::AppBad => session.send_app_message(app_msg("D")).unwrap(),
+                Out::Hb => session.generate_heartbeat(None).unwrap(),
+                Out::Rej => session
+                    .generate_reject(1, SessionRejectError::UndefinedTag { tag: 9999 })
+                    .unwrap(),
+                Out::Hole => {
+                    let next = session.msg_store.next_sender();
+                    session.msg_store.set_next_sender(next + 1).unwrap();
+                }
+            }
+        }
+    }
+
+    fn resend_request(seq: u32, begin: &str, end: &str) -> Message {
+        let mut m = make_msg("2", "TARGET", "SENDER", seq);
+        m.set_body_field(7, begin);
+        m.set_body_field(16, end);
+        m
+    }
+
+    fn field_value(wire: &str, tag: u32) -> Option<String> {
+        let prefix = format!("{}=", tag);
+        wire.split('\x01')
+            .find(|seg| seg.starts_with(&prefix))
+            .map(|seg| seg[prefix.len()..].to_string())
+    }
+
+    // "GF 3->5" for a GapFill (34 → NewSeqNo), "j 2" / "3 2" for a resent message
+    // (MsgType + its seq): the resend answer reads as one comparable list.
+    fn summarize(wire: &str) -> String {
+        let f = |tag| field_value(wire, tag).unwrap_or_default();
+        if f(35) == "4" {
+            format!("GF {}->{}", f(34), f(36))
+        } else {
+            format!("{} {}", f(35), f(34))
+        }
+    }
+
+    // A logged-on session that has already sent `outbound`; sent()/calls() only show
+    // what happened after setup.
+    struct ResendFixture {
+        session: Session,
+        mock: MockState,
+        spy: Option<AppSpy>,
+        sent_base: usize,
+        calls_base: usize,
+    }
+
+    impl ResendFixture {
+        fn new(outbound: &[Out]) -> Self {
+            let (session, mock, spy) = make_logged_on_session_spy();
+            Self::setup(session, mock, Some(spy), outbound)
+        }
+
+        fn with_app(app: Box<dyn Application>, outbound: &[Out]) -> Self {
+            let (session, mock) = make_logged_on_session_with_app(app);
+            Self::setup(session, mock, None, outbound)
+        }
+
+        fn setup(
+            mut session: Session,
+            mock: MockState,
+            spy: Option<AppSpy>,
+            outbound: &[Out],
+        ) -> Self {
+            // The real FIX43 dictionary: a resend re-parses stored messages with full
+            // validation — the empty default dictionary would reject every one.
+            session.data_dict = Arc::new(HARNESS_DD.clone());
+            send_outbound(&mut session, outbound);
+            let sent_base = mock.sent().len();
+            let calls_base = spy.as_ref().map_or(0, |s| s.calls().len());
+            Self {
+                session,
+                mock,
+                spy,
+                sent_base,
+                calls_base,
+            }
+        }
+
+        fn request(&mut self, seq: u32, begin: &str, end: &str) -> ControlFlow<()> {
+            self.session.next_message(resend_request(seq, begin, end))
+        }
+
+        fn sent(&self) -> Vec<String> {
+            self.mock.sent().into_iter().skip(self.sent_base).collect()
+        }
+
+        fn summary(&self) -> Vec<String> {
+            self.sent().iter().map(|w| summarize(w)).collect()
+        }
+
+        fn calls(&self) -> Vec<String> {
+            let spy = self.spy.as_ref().expect("fixture built with the spy app");
+            spy.calls().into_iter().skip(self.calls_base).collect()
+        }
+
+        fn count_calls(&self, name: &str) -> usize {
+            self.calls().iter().filter(|c| *c == name).count()
+        }
+    }
+
+    // A: only app messages → each resent, no GapFill. The ResendRequest reaches the
+    // admin callback and is consumed (expected seq).
+    #[test]
+    fn test_resend_app_messages_only() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::App, Out::App]);
+
+        let flow = fx.request(1, "1", "3");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(fx.summary(), ["j 1", "j 2", "j 3"]);
+        assert_eq!(fx.count_calls("from_admin"), 1, "the ResendRequest itself");
+        assert_eq!(fx.count_calls("to_app"), 3, "one veto check per app resend");
+        assert_eq!(fx.session.msg_store.next_target(), 2, "consumed");
+    }
+
+    // A: admin runs at the start, in the middle and at the end → one GapFill per run,
+    // each just before the next resent message, plus a trailing one.
+    #[test]
+    fn test_resend_admin_runs_become_one_gap_fill_each() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::App, Out::Hb, Out::Hb, Out::App, Out::Hb]);
+
+        assert_eq!(fx.request(1, "1", "6"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 1->2", "j 2", "GF 3->5", "j 5", "GF 6->7"]);
+        assert_eq!(fx.count_calls("to_admin"), 3, "on_admin_msg_sending once per GapFill");
+    }
+
+    // A: nothing resendable at all → a single GapFill over the whole range.
+    #[test]
+    fn test_resend_admin_only_is_one_gap_fill() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::Hb, Out::Hb]);
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 1->4"]);
+    }
+
+    // A: Reject is the one admin message that is resent (spec Vol 2, D7a) — and with
+    // no callback: neither a veto check nor on_admin_msg_sending (it may not change).
+    #[test]
+    fn test_resend_reject_is_resent_without_callbacks() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::Rej, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 1->2", "3 2", "j 3"]);
+        assert_eq!(fx.count_calls("to_admin"), 1, "only the GapFill");
+        assert_eq!(fx.count_calls("to_app"), 1, "only the app message");
+    }
+
+    // A (D7d): our outbound is never validated, so a stored message can fail to
+    // re-parse — it is gap-filled, not a panic, and the walk goes on.
+    #[test]
+    fn test_resend_unparseable_stored_message_is_gap_filled() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::AppBad, Out::App]);
+
+        let flow = fx.request(1, "1", "3");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(fx.summary(), ["j 1", "GF 2->3", "j 3"]);
+    }
+
+    // A: a seq missing from the store (consumed, never stored) is covered by the
+    // GapFill like a skipped admin message.
+    #[test]
+    fn test_resend_seq_missing_from_store_is_gap_filled() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::Hole, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["j 1", "GF 2->3", "j 3"]);
+    }
+
+    // B (D7b): only the header changes — 43=Y, 122 = the ORIGINAL 52, a new 52; 34
+    // and the body are as stored; 9/10 are recomputed (the resend re-parses).
+    #[test]
+    fn test_resent_message_changes_only_the_header() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+        let original = stored(&fx.session)[0].1.clone();
+
+        assert_eq!(fx.request(1, "1", "1"), ControlFlow::Continue(()));
+
+        let sent = fx.sent();
+        assert_eq!(sent.len(), 1);
+        let resent = &sent[0];
+        assert_eq!(field_value(resent, 43).as_deref(), Some("Y"));
+        assert_eq!(field_value(resent, 122), field_value(&original, 52), "122 = original 52");
+        assert!(field_value(resent, 52).is_some());
+        for tag in [34, 35, 49, 56, 372, 380, 58] {
+            assert_eq!(field_value(resent, tag), field_value(&original, tag), "tag {} kept", tag);
+        }
+        assert!(
+            Message::from_str(resent, fx.session.data_dict().as_ref()).is_ok(),
+            "BodyLength/CheckSum recomputed"
+        );
+    }
+
+    // B: the GapFill's fields, and it re-parses (a valid 35=4).
+    #[test]
+    fn test_gap_fill_fields() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::Hb, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        let gf = &fx.sent()[0];
+        assert_eq!(field_value(gf, 35).as_deref(), Some("4"));
+        assert_eq!(field_value(gf, 34).as_deref(), Some("1"), "the first skipped seq");
+        assert_eq!(field_value(gf, 36).as_deref(), Some("3"), "NewSeqNo = the next resent seq");
+        assert_eq!(field_value(gf, 123).as_deref(), Some("Y"), "GapFill, not Reset");
+        assert_eq!(field_value(gf, 43).as_deref(), Some("Y"));
+        assert_eq!(field_value(gf, 122), field_value(gf, 52), "122 = 52 for a new message");
+        assert!(Message::from_str(gf, fx.session.data_dict().as_ref()).is_ok());
+    }
+
+    // B, the D5a invariant: resent messages and GapFills reuse old seqs — nothing is
+    // stored and the sender seq doesn't move. (Through send_raw, each would be stored
+    // again and burn a new seq.)
+    #[test]
+    fn test_resend_stores_nothing_and_consumes_no_seq() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::App, Out::Hb]);
+        let stored_before = stored(&fx.session);
+        let next_sender_before = fx.session.msg_store.next_sender();
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.sent().len(), 3, "GF, resend, GF went out");
+        assert_eq!(stored(&fx.session), stored_before);
+        assert_eq!(fx.session.msg_store.next_sender(), next_sender_before);
+    }
+
+    // C: EndSeqNo 0 means "everything" → clamped to our last sent seq.
+    #[test]
+    fn test_resend_end_zero_means_through_last_sent() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "0"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["j 1", "j 2"]);
+    }
+
+    // C: EndSeqNo beyond our last sent seq → clamped (no GapFill up to 99).
+    #[test]
+    fn test_resend_end_beyond_last_sent_is_clamped() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::Hb]);
+
+        assert_eq!(fx.request(1, "1", "99"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["j 1", "GF 2->3"]);
+    }
+
+    // C: BeginSeqNo 0 → from 1 (lenient, D7e) — never a GapFill with 34=0.
+    #[test]
+    fn test_resend_begin_zero_starts_at_one() {
+        let mut fx = ResendFixture::new(&[Out::Hb, Out::App]);
+
+        assert_eq!(fx.request(1, "0", "0"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 1->2", "j 2"]);
+    }
+
+    // C: a sub-range — starts mid-store, and ends on an admin message: the trailing
+    // GapFill's NewSeqNo is EndSeqNo + 1, not our next sender seq.
+    #[test]
+    fn test_resend_sub_range_bounds() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::Hb, Out::App, Out::Hb, Out::App]);
+
+        assert_eq!(fx.request(1, "2", "4"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 2->3", "j 3", "GF 4->5"]);
+    }
+
+    // C: nothing to resend — asks only for unsent seqs, a backwards range, or we've
+    // sent nothing yet. No Reject (D7e), no GapFill, and still consumed.
+    #[test]
+    fn test_resend_nothing_to_resend_is_still_consumed() {
+        let cases: [(&[Out], &str, &str); 3] = [
+            (&[Out::App, Out::App], "3", "0"), // begin ≥ next sender (3)
+            (&[Out::App, Out::App, Out::App], "3", "2"), // backwards
+            (&[], "1", "0"),                   // nothing sent yet (next sender 1)
+        ];
+        for (outbound, begin, end) in cases {
+            let mut fx = ResendFixture::new(outbound);
+
+            let flow = fx.request(1, begin, end);
+
+            assert_eq!(flow, ControlFlow::Continue(()), "{}..{}", begin, end);
+            assert!(fx.sent().is_empty(), "{}..{}: nothing sent", begin, end);
+            assert_eq!(fx.session.msg_store.next_target(), 2, "{}..{}: consumed", begin, end);
+        }
+    }
+
+    // C: a BeginSeqNo that's a valid i64 but not a seq (-1) gets past the parser's
+    // SEQNUM check → Reject 373=6 on tag 7, no resend.
+    #[test]
+    fn test_resend_out_of_range_begin_is_rejected() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+
+        let flow = fx.request(1, "-1", "0");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let sent = fx.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(field_value(&sent[0], 35).as_deref(), Some("3"));
+        assert_eq!(field_value(&sent[0], 373).as_deref(), Some("6"));
+        assert_eq!(field_value(&sent[0], 371).as_deref(), Some("7"));
+    }
+
+    // Vetoes the RESEND of any app message whose Text(58) is "VETO" (first sends pass:
+    // no 43=Y). Records what it saw, and edits every resend it's shown — those edits
+    // must never reach the wire.
+    struct ResendVetoApp {
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Application for ResendVetoApp {
+        fn on_create(&mut self, _s: &SessionId) {}
+        fn on_logon(&mut self, _s: &SessionId) {}
+        fn on_logout(&mut self, _s: &SessionId) {}
+        fn on_admin_msg_sending(&mut self, _s: &SessionId, _m: &mut Message) {}
+        fn on_admin_msg_received(
+            &mut self,
+            _s: &SessionId,
+            _m: &Message,
+        ) -> Result<(), RejectLogon> {
+            Ok(())
+        }
+        fn on_app_msg_sending(&mut self, _s: &SessionId, m: &mut Message) -> Result<(), DonotSend> {
+            if !matches!(m.get_header_field::<String>(43).as_deref(), Ok("Y")) {
+                return Ok(());
+            }
+            self.seen.lock().unwrap().push(format!(
+                "seq {} 43=Y 122={}",
+                m.get_header_field::<String>(34).unwrap(),
+                m.has_header_field(122)
+            ));
+            let veto = matches!(m.get_body_field::<String>(58).as_deref(), Ok("VETO"));
+            m.set_body_field(58, "EDITED");
+            if veto { Err(DonotSend) } else { Ok(()) }
+        }
+        fn on_app_msg_received(
+            &mut self,
+            _s: &SessionId,
+            _m: Message,
+        ) -> Result<Vec<Message>, BusinessMsgReject> {
+            Ok(vec![])
+        }
+    }
+
+    fn veto_fixture(outbound: &[Out]) -> (ResendFixture, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let app = Box::new(ResendVetoApp { seen: seen.clone() });
+        (ResendFixture::with_app(app, outbound), seen)
+    }
+
+    // D (D7c): a vetoed app message is gap-filled like a skipped admin message.
+    #[test]
+    fn test_resend_vetoed_app_message_is_gap_filled() {
+        let (mut fx, _) = veto_fixture(&[Out::App, Out::AppVeto, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "3"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["j 1", "GF 2->3", "j 3"]);
+    }
+
+    // D: the veto is decided BEFORE any GapFill goes out. A veto right after an admin
+    // run must extend that run — one GapFill 1->4 — not send GF 1->2 and then an
+    // overlapping GF 1->4 (the counterparty would discard the second as a too-low
+    // duplicate and end up re-requesting).
+    #[test]
+    fn test_resend_veto_after_admin_run_does_not_overlap_gap_fills() {
+        let (mut fx, _) = veto_fixture(&[Out::Hb, Out::AppVeto, Out::Hb, Out::App]);
+
+        assert_eq!(fx.request(1, "1", "4"), ControlFlow::Continue(()));
+
+        assert_eq!(fx.summary(), ["GF 1->4", "j 4"]);
+    }
+
+    // D: the app is shown the final resend header (43=Y, 122) — that's how it spots a
+    // resend and judges its age — but works on a clone: its edit never goes out.
+    #[test]
+    fn test_resend_app_sees_resend_header_but_cannot_modify() {
+        let (mut fx, seen) = veto_fixture(&[Out::App]);
+
+        assert_eq!(fx.request(1, "1", "1"), ControlFlow::Continue(()));
+
+        assert_eq!(*seen.lock().unwrap(), ["seq 1 43=Y 122=true"]);
+        assert_eq!(field_value(&fx.sent()[0], 58).as_deref(), Some("ok"), "edit discarded");
+    }
+
+    // E (D10c): a too-high ResendRequest is still answered at once — waiting for our
+    // own gap first could deadlock both sides — but not consumed (9.7 queues it).
+    #[test]
+    fn test_too_high_resend_request_is_answered_not_consumed() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+
+        let flow = fx.request(5, "1", "0");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(fx.summary(), ["j 1"]);
+        assert_eq!(fx.session.msg_store.next_target(), 1);
+    }
+
+    // E (D7f): a PossDup ResendRequest is a replay of one already answered — no
+    // resend, but it still reaches the app and is consumed.
+    #[test]
+    fn test_poss_dup_resend_request_does_not_resend() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+        let mut req = resend_request(1, "1", "0");
+        req.set_header_field(43, "Y");
+
+        let flow = fx.session.next_message(req);
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(fx.sent().is_empty());
+        assert_eq!(fx.count_calls("from_admin"), 1);
+        assert_eq!(fx.session.msg_store.next_target(), 2);
+    }
+
+    // E (9.5): a too-low PossDup ResendRequest is discarded like any duplicate.
+    #[test]
+    fn test_too_low_poss_dup_resend_request_is_discarded() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+        fx.session.msg_store.set_next_target(5).unwrap();
+        let mut req = resend_request(3, "1", "0");
+        req.set_header_field(43, "Y");
+
+        let flow = fx.session.next_message(req);
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert!(fx.sent().is_empty());
+        assert_eq!(fx.count_calls("from_admin"), 0);
+        assert_eq!(fx.session.msg_store.next_target(), 5);
+    }
+
+    // F: after we've sent our Logout, the counterparty may ask for a resend before
+    // confirming — it's answered, not treated as a wrong-state message (spec Vol 2).
+    #[test]
+    fn test_resend_request_answered_after_our_logout() {
+        let mut fx = ResendFixture::new(&[Out::App]);
+        fx.session.state.logout_sent = true;
+
+        let flow = fx.request(1, "1", "0");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(fx.summary(), ["j 1"]);
+        assert!(!fx.mock.is_disconnected());
+    }
+
+    // Accepts the first `ok_writes` writes, fails every one after; logs all attempts.
+    struct FailAfterResponder {
+        ok_writes: usize,
+        attempts: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Responder for FailAfterResponder {
+        fn send(&self, msg: &str) -> bool {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(msg.to_string());
+            attempts.len() <= self.ok_writes
+        }
+
+        fn disconnect(&self) {}
+    }
+
+    // G: a failed socket write ends the resend (as QFJ) — nothing more is written
+    // into a dead connection — and the ResendRequest stays unconsumed (its answer is
+    // incomplete, D2b), so it's asked again after the reconnect.
+    #[test]
+    fn test_resend_stops_at_first_failed_write() {
+        let mut fx = ResendFixture::new(&[Out::App, Out::App, Out::App]);
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        fx.session.responder = Some(Box::new(FailAfterResponder {
+            ok_writes: 1,
+            attempts: attempts.clone(),
+        }));
+
+        let flow = fx.request(1, "1", "3");
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let attempted: Vec<String> =
+            attempts.lock().unwrap().iter().map(|w| summarize(w)).collect();
+        assert_eq!(attempted, ["j 1", "j 2"], "stops after the failed write of seq 2");
+        assert_eq!(fx.session.msg_store.next_target(), 1, "not consumed");
     }
 }
