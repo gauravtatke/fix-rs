@@ -24,7 +24,7 @@ const OUT_OF_SESSION_POLL_SECS: u64 = 5;
 /// Holds only that one session's `Arc<Mutex<Session>>` (a clone of the entry in the
 /// shared `SessionMap`), not the whole map: the map is only needed to *identify* an
 /// inbound connection, which the initiator never has to do. The session still lives in
-/// the map so the timer thread ticks it — and it is the timer's `next_tick` that
+/// the map so the timer thread ticks it — and it is the timer's `tick` that
 /// actually sends the Logon once the responder below is wired.
 #[derive(Getters)]
 pub struct IoInitiator {
@@ -66,7 +66,7 @@ impl IoInitiator {
     /// `TcpStream::connect` opens the outbound socket, then it is split via `try_clone`
     /// — one handle goes to the `TcpResponder` (writes), the other to the
     /// `FixMessageReader` (reads). Setting the responder is all this does to start the
-    /// handshake: the timer's `next_tick` sees `is_initiator && !logon_sent && responder
+    /// handshake: the timer's `tick` sees `is_initiator && !logon_sent && responder
     /// present` and sends the Logon on its next pass. From there the shared pump loop
     /// reads and dispatches (including the Logon response) until the connection drops.
     pub fn start(&self) -> Result<(), Box<dyn Error>> {
@@ -185,9 +185,9 @@ mod initiator_tests {
         panic!("no connection accepted within {:?} (initiator did not dial)", budget);
     }
 
-    // Plays the session timer (next_tick) until a full FIX message lands on `peer`
+    // Plays the session timer (tick) until a full FIX message lands on `peer`
     // (checksum tag `10=` seen) or the tick budget runs out, returning whatever was
-    // read. The Logon is only emitted once next_tick sees the responder wired, so we
+    // read. The Logon is only emitted once tick sees the responder wired, so we
     // tick-then-read in a loop; each miss just retries on the 100ms read timeout, so
     // there are no fixed sleeps to be flaky. Reused for the first connection AND the
     // post-reconnect one.
@@ -196,7 +196,7 @@ mod initiator_tests {
         let mut received = String::new();
         let mut buf = [0u8; 1024];
         for _ in 0..100 {
-            session.lock().unwrap().next_tick();
+            session.lock().unwrap().tick();
             match peer.read(&mut buf) {
                 Ok(0) => break, // peer closed
                 Ok(n) => {
@@ -303,7 +303,7 @@ mod initiator_tests {
         // accept picks up. (A never-reconnect regression trips accept_within's budget.)
         let mut peer2 = accept_within(&listener, Duration::from_secs(10));
 
-        // Second connection: next_tick sees is_initiator && !logon_sent && responder set
+        // Second connection: tick sees is_initiator && !logon_sent && responder set
         // again, so a fresh Logon must be emitted on the NEW socket. If the flags didn't
         // reset on disconnect, no Logon comes and this assertion fails.
         let second = drive_until_message(&mut peer2, &session_arc);

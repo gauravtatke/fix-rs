@@ -34,7 +34,7 @@ The package builds **both** a library crate (`fix_rs`, the engine — root is `s
 - Codegen tests incl. the freshness check (committed output == fresh render): `cargo test -p codegen`
 - Naming audit for a dictionary: `cargo run -p codegen -- audit resources/FIX43.xml`
 - Run a single test: `cargo test test_name`
-- Run tests in one module: `cargo test session_tests::`
+- Run tests in one module: `cargo test session::tests::recovery::` (session tests live in `src/session/tests/`, one file per area)
 - Format (settings in `rustfmt.toml`): `cargo fmt` — the tree is kept `cargo fmt --check` clean.
 
 There is no CI config and no clippy config in this repo.
@@ -45,8 +45,13 @@ Version-neutral core with per-version messages layered on top:
 
 - `core/` — the wire model (`message.rs`: `Message`/`FieldMap`/`Group` + parse/serialize/validate) and the runtime
   `DataDictionary` (`dictionary.rs`, parses `resources/FIX43.xml`). Both version-neutral.
-- `session/` — the session state machine: `mod.rs` (`Session` + `verify`/`next_*`/admin builders + the `Responder`
-  trait), `state.rs` (`SessionState`), `id.rs` (`SessionId`), `schedule.rs` (`SessionSchedule`), `settings.rs` (config).
+- `session/` — the session state machine. `mod.rs` holds the `Session` struct, `SeqCheck` and the `Responder` trait; the
+  `impl Session` is split by direction, one block per file: `inbound.rs` (`receive_message` → `route_inbound` →
+  `handle_*` per MsgType, `verify_*`/`check_*`, `handle_inbound_error`), `outbound.rs` (`send_app_message`, the `send_*`
+  admin builders, `transmit`/`transmit_unstored`), `recovery.rs` (`handle_resend_request`, `send_gap_fill`),
+  `lifecycle.rs` (`tick`, `disconnect`, `reset_session`). Naming: `handle_*` = reacting to a received message,
+  `send_*` = building and sending one. Plus `state.rs` (`SessionState`), `id.rs` (`SessionId`), `schedule.rs`
+  (`SessionSchedule`), `settings.rs` (config), and `tests/` (shared fixtures in `tests/mod.rs`).
 - `transport/` — networking: `registry.rs` (`SessionMap`), `timer.rs` (`start_timer`, per-second heartbeat tick), and
   `sync/` (the `std::net` + `std::thread` implementation: `acceptor.rs`, `initiator.rs`, `connection.rs`, `reader.rs`,
   `responder.rs`). An async sibling would live under `transport/` later.
@@ -95,7 +100,7 @@ connection-type-specific port/host checks, start/end pairing). All supported key
 `src/FixConfig.example.toml`.
 
 **Sessions (`src/session/mod.rs`)**: `Session` owns its `SessionId`, `SessionState`, `Arc<DataDictionary>`,
-`Box<dyn Application>`, an optional `Box<dyn Responder>`, and config flags. `verify`/`next_message`/`next_tick` drive the
+`Box<dyn Application>`, an optional `Box<dyn Responder>`, and config flags. `receive_message`/`tick` drive the
 protocol; `on_app_msg_received` returns `Vec<Message>` (the app returns messages, the engine stamps headers and sends
 them — no app→session cycle). `Session::verify` is fully implemented (not a stub).
 

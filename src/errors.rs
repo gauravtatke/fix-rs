@@ -210,8 +210,8 @@ pub enum TypedError {
     WrongMsgType { expected: &'static str, got: String },
 }
 
-// The single, typed error for the whole inbound-processing path (next_message and
-// its helpers). Every fallible step converges here so next_message can classify
+// The single, typed error for the whole inbound-processing path (receive_message and
+// its helpers). Every fallible step converges here so receive_message can classify
 // recoverable-vs-fatal in one place (7.3c) instead of erasing types into Box<dyn
 // Error>. Distinct from SessionRejectReason, which covers FIX-level Reject(3)
 // reasons produced during message *parsing* (before a Message exists).
@@ -235,7 +235,7 @@ pub enum InboundMsgError {
     OutOfSessionTime,
     // App vetoed the logon in on_admin_msg_received. Self-contained (carries its
     // own reason) → #[from] is the right tool. Classifies as fatal in 7.3c
-    // (generate_logout + disconnect).
+    // (send_logout + disconnect).
     #[error(transparent)]
     LogonRejected(#[from] RejectLogon),
     // send_app_message failed while replying on THIS session (the pipe broke

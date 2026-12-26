@@ -27,7 +27,7 @@ pub(crate) fn run_connection(
     while let Ok(msg_str) = reader.read_message() {
         info!("{} incoming: {}", session_id, message::wire_display(&msg_str));
         let mut session = s_arc.lock().unwrap();
-        // Break => session already torn down inside next_message; stop reading.
+        // Break => session already torn down inside receive_message; stop reading.
         // The tail close_connection logs the close and disconnects (idempotent).
         if process_inbound_msg(&mut session, &msg_str).is_break() {
             break;
@@ -44,10 +44,10 @@ pub(crate) fn run_connection(
 pub(crate) fn process_inbound_msg(session: &mut Session, msg_str: &str) -> ControlFlow<()> {
     match Message::from_str(msg_str, session.data_dict()) {
         Ok(msg) => {
-            // next_message has already applied any FIX response (Reject /
+            // receive_message has already applied any FIX response (Reject /
             // Logout + disconnect) internally; we only read its signal.
             // Break => session torn down, stop reading; Continue => keep going.
-            session.next_message(msg)
+            session.receive_message(msg)
         }
         Err(reason) if reason.is_garbled() => {
             // Garbled (bad body length / checksum): drop it — a garbled

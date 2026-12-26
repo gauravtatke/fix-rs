@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 /// Built once at startup via `.collect()` (`FromIterator`) and never modified afterward —
 /// the outer `Arc<HashMap>` is read-only. Each session is independently lockable
 /// (`Arc<Mutex<Session>>`), so one thread dispatching messages to session A doesn't
-/// block another thread running `next_tick` on session B.
+/// block another thread running `tick` on session B.
 ///
 /// Each `Session` owns its `Application` directly, so there is no separate entry
 /// wrapper — the map holds bare sessions.

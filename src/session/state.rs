@@ -72,6 +72,25 @@ impl SessionState {
             && instant_now.duration_since(self.last_sent_time) > LOGOUT_TIMEOUT_THRESHOLD
     }
 
+    // Whether an inbound message of this MsgType is allowed in the current state.
+    // Before logon, only Logon messages are valid. During logout (sent but
+    // not received), only Logout, SequenceReset and ResendRequest are accepted.
+    pub(crate) fn accepts(&self, msg_type: &str) -> bool {
+        if !self.logon_received {
+            return matches!(msg_type, "A");
+        }
+        if self.logout_sent && !self.logout_received {
+            // ResendRequest (2): the counterparty may find a gap in OUR messages before
+            // confirming our Logout, and we must answer it (spec Vol 2: "This allows the
+            // Logout initiator to respond to any ResendRequest message"; "the logout
+            // initiator should not send any messages unless requested to do so by the
+            // logout acceptor via a ResendRequest"). Rejecting it would log out without
+            // ever filling the counterparty's gap.
+            return matches!(msg_type, "5" | "4" | "2");
+        }
+        true
+    }
+
     // Clears connection state: logon/logout/reset flags, the TestRequest counter,
     // and the send/receive timers. Sequence numbers are NOT here — they live in the
     // MessageStore (D2a); Session::reset_session resets both together.
@@ -186,6 +205,37 @@ mod session_state_tests {
 
         state.logout_received = true;
         assert!(!state.is_logout_timed_out(now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn test_accepts_before_logon() {
+        let (state, _) = make_state(30);
+        assert!(state.accepts("A"));
+        assert!(!state.accepts("0"));
+        assert!(!state.accepts("D"));
+    }
+
+    #[test]
+    fn test_accepts_after_logon() {
+        let (mut state, _) = make_state(30);
+        state.logon_received = true;
+        assert!(state.accepts("A"));
+        assert!(state.accepts("0"));
+        assert!(state.accepts("D"));
+        assert!(state.accepts("5"));
+    }
+
+    #[test]
+    fn test_accepts_during_logout() {
+        let (mut state, _) = make_state(30);
+        state.logon_received = true;
+        state.logout_sent = true;
+        assert!(state.accepts("5"));
+        assert!(state.accepts("4"));
+        // 9.6: the logout initiator must still answer a ResendRequest (spec Vol 2).
+        assert!(state.accepts("2"));
+        assert!(!state.accepts("0"));
+        assert!(!state.accepts("D"));
     }
 
     #[test]

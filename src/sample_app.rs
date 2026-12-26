@@ -146,7 +146,7 @@ impl Application for SampleApp {
         session_id: &SessionId,
         message: Message,
     ) -> Result<Vec<Message>, BusinessMsgReject> {
-        // MsgType(35) is guaranteed: from_str requires it, and next_message routed
+        // MsgType(35) is guaranteed: from_str requires it, and receive_message routed
         // on it to reach us. Read before the message moves into Fix43Message, for the
         // unsupported-type reject below.
         let msg_type = message.get_msg_type().expect("MsgType(35) present on a routed message");
