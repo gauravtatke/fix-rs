@@ -173,7 +173,7 @@ fn test_handle_logon_resets_seq_nums_on_reset_flag() {
     session.msg_store.set_next_sender(15).unwrap();
 
     let mut msg = make_msg("A", "TARGET", "SENDER", 1);
-    msg.set_body_field(141, "Y");
+    msg.set_body_field(141, true);
     session.handle_logon(&mut msg).unwrap();
 
     assert!(session.state.logon_received);
@@ -207,7 +207,7 @@ fn test_initiator_reset_on_logon_keeps_sender_seq_monotonic() {
     // Inbound Logon response carrying 141=Y at seq 1 — an acknowledgement, not a
     // trigger to reset again. Sender must stay at 2 (not rewind to 1).
     let mut response = make_msg("A", "TARGET", "SENDER", 1);
-    response.set_body_field(141, "Y");
+    response.set_body_field(141, true);
     session.handle_logon(&mut response).unwrap();
 
     assert!(session.state.logon_received);
@@ -254,7 +254,7 @@ fn test_acceptor_echoes_reset_flag_when_requested() {
     session.msg_store.set_next_target(10).unwrap();
 
     let mut msg = make_msg("A", "TARGET", "SENDER", 1);
-    msg.set_body_field(141, "Y");
+    msg.set_body_field(141, true);
     session.handle_logon(&mut msg).unwrap();
 
     assert!(session.state.logon_received);

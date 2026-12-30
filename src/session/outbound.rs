@@ -56,9 +56,9 @@ impl Session {
     ) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "j");
-        msg.set_body_field(45, ref_seq_num.to_string());
+        msg.set_body_field(45, ref_seq_num);
         msg.set_body_field(372, ref_msg_type);
-        msg.set_body_field(380, reason.code().to_string());
+        msg.set_body_field(380, reason.code());
         msg.set_body_field(58, reason.to_string());
         self.send_app_message(msg)
     }
@@ -84,13 +84,13 @@ impl Session {
         let mut msg = Message::new();
         msg.set_header_field(35, "A");
         msg.set_body_field(98, "0");
-        msg.set_body_field(108, self.state.heartbeat_interval.to_string());
+        msg.set_body_field(108, self.state.heartbeat_interval);
         // ResetSeqNumFlag(141=Y): asks the counterparty to reset its sequence numbers
         // to 1 as well. Sent when we've just reset ours as part of a reset-on-logon
         // handshake — as the initiator kicking it off (reset_sent), or as an acceptor
         // echoing a reset request back in the Logon response (reset_received).
         if self.state.reset_sent || self.state.reset_received {
-            msg.set_body_field(141, "Y");
+            msg.set_body_field(141, true);
         }
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
@@ -103,7 +103,7 @@ impl Session {
         msg.set_header_field(35, "5");
         self.initialize_header(&mut msg);
         if let Some(reason) = reason {
-            msg.set_body_field(58, reason);
+            msg.set_body_field(58, reason.to_string());
         }
         self.app.on_admin_msg_sending(&self.id, &mut msg);
         self.transmit(&mut msg)
@@ -143,13 +143,13 @@ impl Session {
     ) -> Result<(), SendError> {
         let mut msg = Message::new();
         msg.set_header_field(35, "3");
-        msg.set_body_field(45, ref_seq_num.to_string());
-        msg.set_body_field(373, reason.code().to_string());
+        msg.set_body_field(45, ref_seq_num);
+        msg.set_body_field(373, reason.code());
         if let Some(err_msg) = reason.text() {
             msg.set_body_field(58, err_msg);
         }
         if let Some(tag) = reason.ref_tag() {
-            msg.set_body_field(371, tag.to_string());
+            msg.set_body_field(371, tag);
         }
         self.initialize_header(&mut msg);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
@@ -175,7 +175,7 @@ impl Session {
             msg.set_header_field(143, target_locid);
         }
         msg.set_sending_time();
-        msg.set_header_field(34, self.msg_store.next_sender().to_string());
+        msg.set_header_field(34, self.msg_store.next_sender());
     }
 
     // The single outbound exit: finalizes (body length, checksum), persists, then

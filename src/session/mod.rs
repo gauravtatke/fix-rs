@@ -24,11 +24,11 @@ pub(crate) mod state;
 pub use id::*;
 pub use settings::*;
 
+use crate::MessageStore;
 use crate::application::Application;
 use crate::core::dictionary::DataDictionary;
 use crate::core::message::Message;
 use crate::session::schedule::SessionSchedule;
-use crate::{MessageStore, convert};
 use getset::{CopyGetters, Getters, Setters};
 use state::SessionState;
 use std::sync::Arc;
@@ -92,9 +92,7 @@ fn is_app_msg_type(msg_type: &str) -> bool {
 // PossDupFlag(43)=Y? Absent counts as N (spec: "treated as original transmissions").
 // A malformed value can't get here — the parser checks Boolean fields are Y/N.
 fn is_poss_dup(msg: &Message) -> bool {
-    msg.get_header_field::<String>(43)
-        .and_then(|s| convert::parse_fix_bool(&s, 43))
-        .unwrap_or(false)
+    msg.get_header_field::<bool>(43).unwrap_or(false)
 }
 
 impl Session {

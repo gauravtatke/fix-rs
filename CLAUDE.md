@@ -111,7 +111,7 @@ the `SessionId` from the raw message; `IoInitiator` dials out and auto-reconnect
 
 **Message model (`src/core/message.rs`)**: `Message` = `header` + `body` + `trailer` (each a `FieldMap`). `FieldMap`
 stores fields (tag → raw string) plus nested `Group`s and preserves field order. Typed access is
-`FieldMap::get_field::<T: FromStr>(tag)`; repeating groups use `add_group_instance`/`group_instances`/`body_group*`
+`FieldMap::get_field::<T: FromFix>(tag)` / `set_field(tag, impl IntoFix)` (FIX wire format, `convert.rs`); repeating groups use `add_group_instance`/`group_instances`/`body_group*`
 (count auto-managed — fixes the old `set_group`/`add_group` desync).
 
 **Data dictionary (`src/core/dictionary.rs`)**: parses `resources/FIX43.xml` (or a per-session `data_dictionary`

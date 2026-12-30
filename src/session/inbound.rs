@@ -4,9 +4,10 @@
 // they share (verify_*, check_*). Gap recovery lives in recovery.rs.
 
 use super::{SeqCheck, Session, is_admin_msg_type, is_poss_dup};
-use crate::convert;
 use crate::core::message::Message;
-use crate::errors::{InboundMsgError, RejectLogon, SendError, SessionRejectError, StoreError};
+use crate::errors::{
+    FieldError, InboundMsgError, RejectLogon, SendError, SessionRejectError, StoreError,
+};
 use chrono::{DateTime, Utc};
 use log::{error, info, warn};
 use std::ops::ControlFlow;
@@ -20,11 +21,10 @@ pub(super) fn header_timestamp(
     msg: &Message,
     tag: u32,
 ) -> Result<DateTime<Utc>, SessionRejectError> {
-    let raw = msg
-        .get_header_field::<String>(tag)
-        .map_err(|_| SessionRejectError::RequiredTagMissing { tag })?;
-    convert::parse_fix_utc_timestamp(&raw, tag)
-        .map_err(|_| SessionRejectError::IncorrectDataFormatForValue { tag })
+    msg.get_header_field::<DateTime<Utc>>(tag).map_err(|e| match e {
+        FieldError::TagNotFound { .. } => SessionRejectError::RequiredTagMissing { tag },
+        FieldError::InvalidFormat { .. } => SessionRejectError::IncorrectDataFormatForValue { tag },
+    })
 }
 
 // Checks an inbound MsgSeqNum against the expected target seq. A pure decision:
@@ -240,7 +240,7 @@ impl Session {
         //   - ResetSeqNumFlag(141=Y): the counterparty asked us to reset. Honor it
         //     unless WE initiated the reset (reset_sent) — for an initiator the 141=Y in
         //     the response is just an acknowledgement, and resetting would rewind us.
-        let reset_requested = matches!(msg.get_body_field::<String>(141), Ok(flag) if flag == "Y");
+        let reset_requested = msg.get_body_field::<bool>(141).unwrap_or(false);
         let need_reset = (self.reset_on_logon && !self.state.is_initiator)
             || (reset_requested && !self.state.reset_sent);
         if need_reset {

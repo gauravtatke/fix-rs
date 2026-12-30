@@ -1,14 +1,13 @@
+use crate::convert::{FromFix, IntoFix, is_fix_float, is_fix_int};
+use crate::core::dictionary::{DataDictionary, FixType, HEADER_ID};
+use crate::errors::{FieldError, SessionRejectError};
+use crate::session::{SessionId, SessionIdBuilder};
+use crate::tags;
 use getset::{CopyGetters, Getters, MutGetters};
 use indexmap::IndexMap;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Display;
 use std::ops::{Index, IndexMut};
-use std::str::FromStr;
-
-use crate::core::dictionary::{DataDictionary, FixType, HEADER_ID};
-use crate::errors::{FieldError, SessionRejectError};
-use crate::session::{SessionId, SessionIdBuilder};
-use crate::tags;
 
 type SessionResult<T> = Result<T, SessionRejectError>;
 
@@ -57,13 +56,13 @@ pub struct StringField {
 }
 
 impl StringField {
-    // `impl Into<String>` so callers can pass a `&str` (allocates once) or an owned
-    // `String` (moved in, zero-copy) without the to_string()+as_str() dance that
-    // otherwise allocates twice. Numbers stay explicit: `new(tag, n.to_string())`.
-    pub(crate) fn new(tag: u32, value: impl Into<String>) -> Self {
+    // `impl IntoFix` so the value is stored in its FIX wire form (`true` -> `Y`, numbers,
+    // timestamps; see `convert.rs`). A `&str` allocates once; an owned `String` moves in
+    // with no copy.
+    pub(crate) fn new(tag: u32, value: impl IntoFix) -> Self {
         Self {
             tag,
-            value: value.into(),
+            value: value.into_fix(),
         }
     }
 }
@@ -112,9 +111,10 @@ impl FieldMap {
     }
 
     // Ergonomic setter for *building* a message/group: `set_field(tag, value)` with
-    // no explicit StringField. `value: impl Into<String>` takes a &str or an owned
-    // String (numbers stay explicit: `set_field(tag, n.to_string())`).
-    pub fn set_field(&mut self, tag: u32, value: impl Into<String>) {
+    // no explicit StringField. `value: impl IntoFix` takes any type with a FIX format
+    // (`&str`/`String`, numbers, `bool`, `Decimal`, dates/times) and stores its wire form, so
+    // `set_field(34, seq)` and `set_field(43, true)` need no `to_string()`.
+    pub fn set_field(&mut self, tag: u32, value: impl IntoFix) {
         self.insert_field(StringField::new(tag, value));
     }
 
@@ -124,9 +124,9 @@ impl FieldMap {
         self.fields.contains_key(&tag)
     }
 
-    pub fn get_field<T: FromStr>(&self, tag: u32) -> Result<T, FieldError> {
+    pub fn get_field<T: FromFix>(&self, tag: u32) -> Result<T, FieldError> {
         if let Some(field) = self.fields.get(&tag) {
-            return field.value.parse::<T>().map_err(|_| FieldError::InvalidFormat { tag });
+            return T::from_fix(field.value().as_str(), tag);
         }
         Err(FieldError::TagNotFound { tag })
     }
@@ -140,7 +140,7 @@ impl FieldMap {
     /// the count field says `value`. Use it once per group, and don't mix it with
     /// `add_group_instance` on the same group.
     pub fn set_group(&mut self, tag: u32, value: u32, order: &[u32]) -> &mut Group {
-        self.set_field(tag, value.to_string());
+        self.set_field(tag, value);
         let delim =
             *order.first().expect("set_group: order must not be empty (order[0] is the delimiter)");
         let group = self.group.entry(tag).or_insert_with(|| Group::new(delim, tag, value));
@@ -183,7 +183,7 @@ impl FieldMap {
             group.value = group.fields.len() as u32;
         }
         let n = self.group.get(&count_tag).map(|g| g.value).unwrap_or(0);
-        self.set_field(count_tag, n.to_string());
+        self.set_field(count_tag, n);
         self.group.get_mut(&count_tag).and_then(|g| g.fields.last_mut()).expect("just pushed")
     }
 
@@ -324,21 +324,21 @@ impl Message {
     // Section-named field setters. The section is in the method name so a call site
     // can never be ambiguous about where a field lives (header vs body), and they
     // build the StringField themselves — `set_body_field(45, x)` instead of
-    // `set_body_field(StringField::new(45, x))`. `value: impl Into<String>` takes a
-    // &str or an owned String; numbers stay explicit (`set_body_field(45, n.to_string())`).
-    pub fn set_header_field(&mut self, tag: u32, value: impl Into<String>) {
+    // `set_body_field(StringField::new(45, x))`. `value: impl IntoFix`, as for
+    // `FieldMap::set_field`.
+    pub fn set_header_field(&mut self, tag: u32, value: impl IntoFix) {
         self.header.set_field(tag, value);
     }
 
-    pub fn set_body_field(&mut self, tag: u32, value: impl Into<String>) {
+    pub fn set_body_field(&mut self, tag: u32, value: impl IntoFix) {
         self.body.set_field(tag, value);
     }
 
-    pub fn set_trailer_field(&mut self, tag: u32, value: impl Into<String>) {
+    pub fn set_trailer_field(&mut self, tag: u32, value: impl IntoFix) {
         self.trailer.set_field(tag, value);
     }
 
-    pub fn get_header_field<T: FromStr>(&self, tag: u32) -> Result<T, FieldError> {
+    pub fn get_header_field<T: FromFix>(&self, tag: u32) -> Result<T, FieldError> {
         self.header.get_field(tag)
     }
 
@@ -357,11 +357,11 @@ impl Message {
         self.trailer.has_field(tag)
     }
 
-    pub fn get_body_field<T: FromStr>(&self, tag: u32) -> Result<T, FieldError> {
+    pub fn get_body_field<T: FromFix>(&self, tag: u32) -> Result<T, FieldError> {
         self.body.get_field(tag)
     }
 
-    pub fn get_trailer_field<T: FromStr>(&self, tag: u32) -> Result<T, FieldError> {
+    pub fn get_trailer_field<T: FromFix>(&self, tag: u32) -> Result<T, FieldError> {
         self.trailer.get_field(tag)
     }
 
@@ -426,7 +426,7 @@ impl Message {
 
     pub fn set_body_len(&mut self) {
         let body_len = self.calc_body_len();
-        self.set_header_field(9, body_len.to_string())
+        self.set_header_field(9, body_len)
     }
 
     pub fn get_msg_type(&self) -> Result<String, FieldError> {
@@ -472,7 +472,7 @@ impl Message {
                 let prev = vdeq.back().ok_or_else(|| SessionRejectError::Other {
                     msg: format!("Data field {} has no preceding length field", tag),
                 })?;
-                let n = prev.value().parse::<usize>().map_err(|_| {
+                let n = usize::from_fix(prev.value(), prev.tag()).map_err(|_| {
                     SessionRejectError::IncorrectDataFormatForValue { tag: prev.tag() }
                 })?;
                 // A wrong/short/overrunning length could point past the buffer or off a SOH
@@ -693,9 +693,9 @@ fn parse_group(
     // that order on output.
     let field_order = rg_dd.get_ordered_fields();
     let group_count_tag = fld.tag();
-    let declared_count = match fld.value().parse::<u32>() {
+    let declared_count = match u32::from_fix(fld.value(), group_count_tag) {
         Ok(c) => c,
-        Err(e) => {
+        Err(_) => {
             return Err(SessionRejectError::IncorrectDataFormatForValue {
                 tag: group_count_tag,
             });
@@ -1020,7 +1020,7 @@ fn validate_tag_value_for_type(tag: u32, value: &String, dd: &DataDictionary) ->
                 | FixType::NumInGroup
                 | FixType::Seqnum
                 | FixType::Tagnum
-                | FixType::DayOfMonth => value.parse::<i64>().is_ok(),
+                | FixType::DayOfMonth => is_fix_int(value.as_str()) && value.parse::<i64>().is_ok(),
                 // "float field (see definition of float above)" for all five of these.
                 // f64, not f32: spec requires accommodating up to 15 significant digits,
                 // which f32 (~7 significant decimal digits) can't reliably hold.
@@ -1029,7 +1029,7 @@ fn validate_tag_value_for_type(tag: u32, value: &String, dd: &DataDictionary) ->
                 | FixType::Percentage
                 | FixType::Price
                 | FixType::PriceOffset
-                | FixType::Qty => value.parse::<f64>().is_ok(),
+                | FixType::Qty => is_fix_float(value.as_str()),
                 FixType::Char => value.chars().count() == 1,
                 // Boolean is a char restricted to exactly 'Y'/'N' per the spec — not
                 // Rust's bool parsing, which accepts "true"/"false", neither valid here.
@@ -1096,6 +1096,7 @@ mod message_test {
     use crate::errors::SessionRejectError;
     use assert_matches::*;
     use lazy_static::*;
+    use rust_decimal::Decimal;
 
     const MSG_STR: &str = "8=FIX.4.3|9=72|35=A|34=0|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=30|10=004|";
     lazy_static! {
@@ -1437,6 +1438,149 @@ mod message_test {
         assert_matches!(msg.unwrap_err(), SessionRejectError::IncorrectDataFormatForValue { .. });
     }
 
+    // --- Number syntax at the parse boundary (validate_tag_value_for_type) ---------------------
+    // INT-family and FLOAT-family fields are checked with convert's `is_fix_int` / `is_fix_float`
+    // (the same rule the typed getters use), not Rust's looser `parse`. Classes: a `+` sign (Rust
+    // accepts it, FIX doesn't), in body and header; an int too large even for i64 (syntax OK,
+    // parse fails); float exponent and NaN spellings. Must-not-fire: leading zeros on an int,
+    // a leading `.` on a float. Every fixture has a correct 9/10 and all required fields, so it
+    // reaches the type check and nothing earlier.
+
+    #[test]
+    fn msg_test_int_with_plus_sign_is_rejected() {
+        // HeartBtInt(108, INT) = +30.
+        let logon = "8=FIX.4.3|9=73|35=A|34=1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=+30|10=049|";
+        let msg = Message::from_str(&soh_replaced_str(logon), &DD);
+        assert_matches!(
+            msg.unwrap_err(),
+            SessionRejectError::IncorrectDataFormatForValue { tag: 108 }
+        );
+    }
+
+    #[test]
+    fn msg_test_header_seqnum_with_plus_sign_is_rejected() {
+        // MsgSeqNum(34, SEQNUM) = +1: the header goes through the same check.
+        let logon = "8=FIX.4.3|9=73|35=A|34=+1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=30|10=049|";
+        let msg = Message::from_str(&soh_replaced_str(logon), &DD);
+        assert_matches!(
+            msg.unwrap_err(),
+            SessionRejectError::IncorrectDataFormatForValue { tag: 34 }
+        );
+    }
+
+    #[test]
+    fn msg_test_int_beyond_i64_is_rejected() {
+        // Valid int syntax, 20 digits: fails the i64 range check that follows `is_fix_int`.
+        let logon = "8=FIX.4.3|9=90|35=A|34=1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=99999999999999999999|10=022|";
+        let msg = Message::from_str(&soh_replaced_str(logon), &DD);
+        assert_matches!(
+            msg.unwrap_err(),
+            SessionRejectError::IncorrectDataFormatForValue { tag: 108 }
+        );
+    }
+
+    #[test]
+    fn msg_test_int_with_leading_zeros_is_accepted() {
+        // Spec: "int values may contain leading zeros (e.g. 00023 = 23)".
+        let logon = "8=FIX.4.3|9=75|35=A|34=1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=00030|10=152|";
+        let msg =
+            Message::from_str(&soh_replaced_str(logon), &DD).expect("leading zeros are valid");
+        assert_eq!(msg.get_body_field::<u32>(108).unwrap(), 30);
+    }
+
+    #[test]
+    fn msg_test_float_in_rust_only_spellings_is_rejected() {
+        // OrderQty(38, QTY: a float family) as an exponent, with a `+`, and as NaN; each is
+        // accepted by Rust's `f64::from_str`.
+        for nos in [
+            "8=FIX.4.3|9=122|35=D|34=2|49=BANZAI|52=20261108-09:00:00.000|56=FIXIMULATOR|11=ORD1|21=1|55=IBM|54=1|60=20261108-09:00:00.000|38=1e5|40=1|10=242|",
+            "8=FIX.4.3|9=123|35=D|34=2|49=BANZAI|52=20261108-09:00:00.000|56=FIXIMULATOR|11=ORD1|21=1|55=IBM|54=1|60=20261108-09:00:00.000|38=+100|40=1|10=228|",
+            "8=FIX.4.3|9=122|35=D|34=2|49=BANZAI|52=20261108-09:00:00.000|56=FIXIMULATOR|11=ORD1|21=1|55=IBM|54=1|60=20261108-09:00:00.000|38=NaN|40=1|10=036|",
+        ] {
+            let msg = Message::from_str(&soh_replaced_str(nos), &DD);
+            assert_matches!(
+                msg.unwrap_err(),
+                SessionRejectError::IncorrectDataFormatForValue { tag: 38 },
+                "{nos}"
+            );
+        }
+    }
+
+    #[test]
+    fn msg_test_float_with_leading_period_is_accepted() {
+        // `.5`: "digits with optional decimal point" — valid, and readable as a Decimal.
+        let nos = "8=FIX.4.3|9=121|35=D|34=2|49=BANZAI|52=20261108-09:00:00.000|56=FIXIMULATOR|11=ORD1|21=1|55=IBM|54=1|60=20261108-09:00:00.000|38=.5|40=1|10=137|";
+        let msg = Message::from_str(&soh_replaced_str(nos), &DD).expect(".5 is a valid FIX float");
+        assert_eq!(msg.get_body_field::<Decimal>(38).unwrap(), Decimal::new(5, 1));
+    }
+
+    // The two counts the parser reads *before* validation (to frame the message) use the same
+    // int rule: a NumInGroup count and a DATA field's length.
+
+    #[test]
+    fn msg_test_group_count_with_plus_sign_is_rejected() {
+        // NoPartyIDs(453) = +1, otherwise a well-formed one-instance group.
+        let nos = "8=FIX.4.3|9=148|35=D|34=2|49=BANZAI|52=20261108-09:00:00.000|56=FIXIMULATOR|11=ORD1|453=+1|448=P1|447=D|452=1|21=1|55=IBM|54=1|60=20261108-09:00:00.000|38=100|40=1|10=128|";
+        let msg = Message::from_str(&soh_replaced_str(nos), &DD);
+        assert_matches!(
+            msg.unwrap_err(),
+            SessionRejectError::IncorrectDataFormatForValue { tag: 453 }
+        );
+    }
+
+    #[test]
+    fn msg_test_data_length_with_plus_sign_is_rejected() {
+        // RawDataLength(95) = +4 before RawData(96) = abcd (4 bytes, so only the `+` is wrong).
+        let logon = "8=FIX.4.3|9=86|35=A|34=1|49=BANZAI|52=20221006-08:43:36.522|56=FIXIMULATOR|98=0|108=30|95=+4|96=abcd|10=076|";
+        let msg = Message::from_str(&soh_replaced_str(logon), &DD);
+        assert_matches!(
+            msg.unwrap_err(),
+            SessionRejectError::IncorrectDataFormatForValue { tag: 95 }
+        );
+    }
+
+    // --- Typed field access (IntoFix / FromFix) ------------------------------------------------
+    // The setters store a value's FIX form and the getters parse it back, for the types the
+    // session uses (u32, bool) plus the error paths: absent -> TagNotFound, present but not
+    // valid FIX for T -> InvalidFormat, both carrying the tag.
+
+    #[test]
+    fn typed_setters_write_fix_wire_form() {
+        let mut msg = Message::new();
+        msg.set_header_field(34, 12u32);
+        msg.set_header_field(43, true);
+        msg.set_body_field(108, 30);
+        msg.set_body_field(141, false);
+        let fields: Vec<(u32, &str)> = vec![(34, "12"), (43, "Y"), (108, "30"), (141, "N")];
+        for (tag, wire) in fields {
+            let section = if tag == 34 || tag == 43 {
+                msg.header()
+            } else {
+                msg.body()
+            };
+            assert_eq!(section.get_field::<String>(tag).unwrap(), wire, "tag {tag}");
+        }
+    }
+
+    #[test]
+    fn typed_getters_read_fix_wire_form() {
+        let mut msg = Message::new();
+        msg.set_header_field(34, "12");
+        msg.set_header_field(43, "Y"); // FromStr for bool rejected "Y"; FromFix reads it
+        assert_eq!(msg.get_header_field::<u32>(34).unwrap(), 12);
+        assert!(msg.get_header_field::<bool>(43).unwrap());
+    }
+
+    #[test]
+    fn typed_getters_report_absent_and_malformed_with_the_tag() {
+        let mut msg = Message::new();
+        msg.set_body_field(108, "+30");
+        msg.set_body_field(141, "true");
+        assert_eq!(msg.get_body_field::<u32>(108), Err(FieldError::InvalidFormat { tag: 108 }));
+        assert_eq!(msg.get_body_field::<bool>(141), Err(FieldError::InvalidFormat { tag: 141 }));
+        assert_eq!(msg.get_body_field::<u32>(999), Err(FieldError::TagNotFound { tag: 999 }));
+    }
+
     #[test]
     fn msg_test_invalid_checksum() {
         // Same Logon fixture as MSG_STR, with the checksum's last digit flipped
@@ -1598,7 +1742,7 @@ mod message_test {
         msg.set_body_field(108, "30");
         if include_len {
             // length must precede the data field on the wire (insertion order is preserved)
-            msg.set_body_field(len_tag, len.to_string());
+            msg.set_body_field(len_tag, len);
         }
         msg.set_body_field(data_tag, data);
         msg.set_body_len();
@@ -1631,7 +1775,7 @@ mod message_test {
         msg.set_header_field(56, "FIXIMULATOR");
         msg.set_body_field(98, "0");
         msg.set_body_field(108, "30");
-        msg.set_trailer_field(93, sig.len().to_string()); // SignatureLength precedes Signature
+        msg.set_trailer_field(93, sig.len()); // SignatureLength precedes Signature
         msg.set_trailer_field(89, &sig);
         msg.set_body_len();
         msg.set_checksum();

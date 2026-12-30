@@ -515,7 +515,7 @@ fn test_too_high_resend_request_is_answered_not_consumed() {
 fn test_poss_dup_resend_request_does_not_resend() {
     let mut fx = ResendFixture::new(&[Out::App]);
     let mut req = resend_request(1, "1", "0");
-    req.set_header_field(43, "Y");
+    req.set_header_field(43, true);
 
     let flow = fx.session.receive_message(req);
 
@@ -531,7 +531,7 @@ fn test_too_low_poss_dup_resend_request_is_discarded() {
     let mut fx = ResendFixture::new(&[Out::App]);
     fx.session.msg_store.set_next_target(5).unwrap();
     let mut req = resend_request(3, "1", "0");
-    req.set_header_field(43, "Y");
+    req.set_header_field(43, true);
 
     let flow = fx.session.receive_message(req);
 

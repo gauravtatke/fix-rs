@@ -185,7 +185,7 @@ fn make_msg(msg_type: &str, sender: &str, target: &str, seq_num: u32) -> Message
     msg.set_header_field(35, msg_type);
     msg.set_header_field(49, sender);
     msg.set_header_field(56, target);
-    msg.set_header_field(34, seq_num.to_string());
+    msg.set_header_field(34, seq_num);
     if msg_type == "A" {
         msg.set_body_field(98, "0");
         msg.set_body_field(108, "30");

@@ -469,7 +469,7 @@ fn test_logon_reset_store_failure_disconnects_silently() {
     session.is_active = true;
     session.msg_store = FailingStore::failing_reset();
     let mut logon = make_msg("A", "TARGET", "SENDER", 1);
-    logon.set_body_field(141, "Y");
+    logon.set_body_field(141, true);
 
     let flow = session.receive_message(logon);
 

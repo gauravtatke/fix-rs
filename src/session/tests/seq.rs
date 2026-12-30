@@ -244,7 +244,7 @@ const ORIG_LATER: &str = "20261222-10:00:09.000";
 // OrigSendingTime(122) if given. A TestRequest also gets its TestReqID(112).
 fn poss_dup_msg(msg_type: &str, seq: u32, orig_sending_time: Option<&str>) -> Message {
     let mut msg = make_msg(msg_type, "TARGET", "SENDER", seq);
-    msg.set_header_field(43, "Y");
+    msg.set_header_field(43, true);
     msg.set_header_field(52, SENDING_TIME);
     if let Some(t) = orig_sending_time {
         msg.set_header_field(122, t);
@@ -329,7 +329,7 @@ fn test_poss_dup_too_low_without_orig_sending_time_is_discarded() {
 fn test_poss_dup_n_too_low_is_still_fatal() {
     let (mut session, mock_state, _) = session_expecting_5();
     let mut msg = poss_dup_msg("D", 3, Some(ORIG_EARLIER));
-    msg.set_header_field(43, "N");
+    msg.set_header_field(43, false);
 
     let flow = session.receive_message(msg);
 
@@ -518,7 +518,7 @@ fn test_poss_dup_malformed_sending_time_is_rejected() {
 fn test_poss_dup_missing_sending_time_is_rejected() {
     let (mut session, mock_state, _) = session_expecting_5();
     let mut msg = make_msg("D", "TARGET", "SENDER", 5);
-    msg.set_header_field(43, "Y");
+    msg.set_header_field(43, true);
     msg.set_header_field(122, ORIG_EARLIER);
 
     let flow = session.receive_message(msg);

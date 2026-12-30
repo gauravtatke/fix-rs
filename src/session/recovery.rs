@@ -48,7 +48,7 @@ pub(super) fn prepare_resend(
     let orig_sending_time = resend
         .get_header_field::<String>(52)
         .expect("from_str rejects a message without SendingTime(52), a required header field");
-    resend.set_header_field(43, "Y");
+    resend.set_header_field(43, true);
     resend.set_header_field(122, &orig_sending_time);
     resend.set_sending_time();
     Ok(Some(resend))
@@ -173,14 +173,14 @@ impl Session {
         let mut msg = Message::new();
         msg.set_header_field(35, "4");
         self.initialize_header(&mut msg);
-        msg.set_header_field(34, start_seq.to_string()); // not next_sender: reuses the gap's seq
-        msg.set_header_field(43, "Y");
+        msg.set_header_field(34, start_seq); // not next_sender: reuses the gap's seq
+        msg.set_header_field(43, true);
         let sending_time = msg
             .get_header_field::<String>(52)
             .expect("initialize_header just stamped SendingTime(52)");
         msg.set_header_field(122, sending_time);
-        msg.set_body_field(36, new_seq.to_string());
-        msg.set_body_field(123, "Y");
+        msg.set_body_field(36, new_seq);
+        msg.set_body_field(123, true);
         self.app.on_admin_msg_sending(&self.id, &mut msg);
         self.transmit_unstored(&mut msg)
     }
