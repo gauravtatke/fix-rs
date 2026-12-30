@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl Logon {
 
     /// Set `EncryptMethod` (tag 98, required).
     pub fn set_encrypt_method(&mut self, v: fields::EncryptMethod) {
-        self.msg.body_mut().set_field(tags::ENCRYPT_METHOD, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ENCRYPT_METHOD, v.to_fix());
     }
 
     /// `EncryptMethod` (tag 98, required). `Err(InvalidFormat)` if the value isn't one
@@ -100,7 +99,7 @@ impl Logon {
 
     /// Set `HeartBtInt` (tag 108, required).
     pub fn set_heart_bt_int(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::HEART_BT_INT, v.to_string());
+        self.msg.body_mut().set_field(tags::HEART_BT_INT, v);
     }
 
     /// `HeartBtInt` (tag 108, required).
@@ -118,7 +117,7 @@ impl Logon {
 
     /// Set `RawDataLength` (tag 95, optional).
     pub fn set_raw_data_length(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::RAW_DATA_LENGTH, v.to_string());
+        self.msg.body_mut().set_field(tags::RAW_DATA_LENGTH, v);
     }
 
     /// `RawDataLength` (tag 95, optional).
@@ -136,7 +135,7 @@ impl Logon {
 
     /// Set `RawData` (tag 96, optional).
     pub fn set_raw_data(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::RAW_DATA, v.to_string());
+        self.msg.body_mut().set_field(tags::RAW_DATA, v);
     }
 
     /// `RawData` (tag 96, optional).
@@ -152,16 +151,14 @@ impl Logon {
 
     // --- ResetSeqNumFlag (tag 141, BOOLEAN, optional) ---
 
-    /// Set `ResetSeqNumFlag` (tag 141, optional); written in FIX `BOOLEAN` format.
+    /// Set `ResetSeqNumFlag` (tag 141, optional).
     pub fn set_reset_seq_num_flag(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::RESET_SEQ_NUM_FLAG, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::RESET_SEQ_NUM_FLAG, v);
     }
 
-    /// `ResetSeqNumFlag` (tag 141, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `ResetSeqNumFlag` (tag 141, optional).
     pub fn reset_seq_num_flag(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::RESET_SEQ_NUM_FLAG)?;
-        convert::parse_fix_bool(&raw, tags::RESET_SEQ_NUM_FLAG)
+        self.msg.body().get_field::<bool>(tags::RESET_SEQ_NUM_FLAG)
     }
 
     /// Whether `ResetSeqNumFlag` (tag 141) is set. Presence only: a set but malformed
@@ -174,7 +171,7 @@ impl Logon {
 
     /// Set `MaxMessageSize` (tag 383, optional).
     pub fn set_max_message_size(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::MAX_MESSAGE_SIZE, v.to_string());
+        self.msg.body_mut().set_field(tags::MAX_MESSAGE_SIZE, v);
     }
 
     /// `MaxMessageSize` (tag 383, optional).
@@ -190,16 +187,14 @@ impl Logon {
 
     // --- TestMessageIndicator (tag 464, BOOLEAN, optional) ---
 
-    /// Set `TestMessageIndicator` (tag 464, optional); written in FIX `BOOLEAN` format.
+    /// Set `TestMessageIndicator` (tag 464, optional).
     pub fn set_test_message_indicator(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::TEST_MESSAGE_INDICATOR, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::TEST_MESSAGE_INDICATOR, v);
     }
 
-    /// `TestMessageIndicator` (tag 464, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `TestMessageIndicator` (tag 464, optional).
     pub fn test_message_indicator(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TEST_MESSAGE_INDICATOR)?;
-        convert::parse_fix_bool(&raw, tags::TEST_MESSAGE_INDICATOR)
+        self.msg.body().get_field::<bool>(tags::TEST_MESSAGE_INDICATOR)
     }
 
     /// Whether `TestMessageIndicator` (tag 464) is set. Presence only: a set but malformed
@@ -212,7 +207,7 @@ impl Logon {
 
     /// Set `Username` (tag 553, optional).
     pub fn set_username(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::USERNAME, v.to_string());
+        self.msg.body_mut().set_field(tags::USERNAME, v);
     }
 
     /// `Username` (tag 553, optional).
@@ -230,7 +225,7 @@ impl Logon {
 
     /// Set `Password` (tag 554, optional).
     pub fn set_password(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::PASSWORD, v.to_string());
+        self.msg.body_mut().set_field(tags::PASSWORD, v);
     }
 
     /// `Password` (tag 554, optional).
@@ -349,12 +344,12 @@ impl NoMsgTypesEntryMut<'_> {
 
     /// Set `RefMsgType` (tag 372, optional).
     pub fn set_ref_msg_type(&mut self, v: &str) {
-        self.inner.set_field(tags::REF_MSG_TYPE, v.to_string());
+        self.inner.set_field(tags::REF_MSG_TYPE, v);
     }
 
     /// Set `MsgDirection` (tag 385, optional).
     pub fn set_msg_direction(&mut self, v: fields::MsgDirection) {
-        self.inner.set_field(tags::MSG_DIRECTION, v.to_fix().to_string());
+        self.inner.set_field(tags::MSG_DIRECTION, v.to_fix());
     }
 }
 

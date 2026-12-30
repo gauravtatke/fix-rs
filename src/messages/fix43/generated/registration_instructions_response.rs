@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistID` (tag 513, required).
     pub fn set_regist_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_ID, v);
     }
 
     /// `RegistID` (tag 513, required).
@@ -96,7 +95,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistTransType` (tag 514, required).
     pub fn set_regist_trans_type(&mut self, v: fields::RegistTransType) {
-        self.msg.body_mut().set_field(tags::REGIST_TRANS_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::REGIST_TRANS_TYPE, v.to_fix());
     }
 
     /// `RegistTransType` (tag 514, required). `Err(InvalidFormat)` if the value isn't one
@@ -118,7 +117,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistRefID` (tag 508, required).
     pub fn set_regist_ref_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_REF_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_REF_ID, v);
     }
 
     /// `RegistRefID` (tag 508, required).
@@ -136,7 +135,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `ClOrdID` (tag 11, optional).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_ID, v);
     }
 
     /// `ClOrdID` (tag 11, optional).
@@ -154,7 +153,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `Account` (tag 1, optional).
     pub fn set_account(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ACCOUNT, v.to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT, v);
     }
 
     /// `Account` (tag 1, optional).
@@ -172,7 +171,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistStatus` (tag 506, required).
     pub fn set_regist_status(&mut self, v: char) {
-        self.msg.body_mut().set_field(tags::REGIST_STATUS, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_STATUS, v);
     }
 
     /// `RegistStatus` (tag 506, required).
@@ -190,7 +189,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistRejReasonCode` (tag 507, optional).
     pub fn set_regist_rej_reason_code(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::REGIST_REJ_REASON_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_REJ_REASON_CODE, v);
     }
 
     /// `RegistRejReasonCode` (tag 507, optional).
@@ -208,7 +207,7 @@ impl RegistrationInstructionsResponse {
 
     /// Set `RegistRejReasonText` (tag 496, optional).
     pub fn set_regist_rej_reason_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_REJ_REASON_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_REJ_REASON_TEXT, v);
     }
 
     /// `RegistRejReasonText` (tag 496, optional).
@@ -358,22 +357,22 @@ impl NoPartyIdsEntryMut<'_> {
 
     /// Set `PartyID` (tag 448, optional).
     pub fn set_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_ID, v);
     }
 
     /// Set `PartyIDSource` (tag 447, optional).
     pub fn set_party_id_source(&mut self, v: fields::PartyIdSource) {
-        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `PartyRole` (tag 452, optional).
     pub fn set_party_role(&mut self, v: fields::PartyRole) {
-        self.inner.set_field(tags::PARTY_ROLE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ROLE, v.to_fix());
     }
 
     /// Set `PartySubID` (tag 523, optional).
     pub fn set_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_SUB_ID, v);
     }
 }
 

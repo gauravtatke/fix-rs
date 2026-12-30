@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl ListStatus {
 
     /// Set `ListID` (tag 66, required).
     pub fn set_list_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LIST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::LIST_ID, v);
     }
 
     /// `ListID` (tag 66, required).
@@ -96,7 +95,7 @@ impl ListStatus {
 
     /// Set `ListStatusType` (tag 429, required).
     pub fn set_list_status_type(&mut self, v: fields::ListStatusType) {
-        self.msg.body_mut().set_field(tags::LIST_STATUS_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::LIST_STATUS_TYPE, v.to_fix());
     }
 
     /// `ListStatusType` (tag 429, required). `Err(InvalidFormat)` if the value isn't one
@@ -118,7 +117,7 @@ impl ListStatus {
 
     /// Set `NoRpts` (tag 82, required).
     pub fn set_no_rpts(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::NO_RPTS, v.to_string());
+        self.msg.body_mut().set_field(tags::NO_RPTS, v);
     }
 
     /// `NoRpts` (tag 82, required).
@@ -136,7 +135,7 @@ impl ListStatus {
 
     /// Set `ListOrderStatus` (tag 431, required).
     pub fn set_list_order_status(&mut self, v: fields::ListOrderStatus) {
-        self.msg.body_mut().set_field(tags::LIST_ORDER_STATUS, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::LIST_ORDER_STATUS, v.to_fix());
     }
 
     /// `ListOrderStatus` (tag 431, required). `Err(InvalidFormat)` if the value isn't one
@@ -158,7 +157,7 @@ impl ListStatus {
 
     /// Set `RptSeq` (tag 83, required).
     pub fn set_rpt_seq(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::RPT_SEQ, v.to_string());
+        self.msg.body_mut().set_field(tags::RPT_SEQ, v);
     }
 
     /// `RptSeq` (tag 83, required).
@@ -176,7 +175,7 @@ impl ListStatus {
 
     /// Set `ListStatusText` (tag 444, optional).
     pub fn set_list_status_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LIST_STATUS_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::LIST_STATUS_TEXT, v);
     }
 
     /// `ListStatusText` (tag 444, optional).
@@ -194,7 +193,7 @@ impl ListStatus {
 
     /// Set `EncodedListStatusTextLen` (tag 445, optional).
     pub fn set_encoded_list_status_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_LIST_STATUS_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_LIST_STATUS_TEXT_LEN, v);
     }
 
     /// `EncodedListStatusTextLen` (tag 445, optional).
@@ -212,7 +211,7 @@ impl ListStatus {
 
     /// Set `EncodedListStatusText` (tag 446, optional).
     pub fn set_encoded_list_status_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_LIST_STATUS_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_LIST_STATUS_TEXT, v);
     }
 
     /// `EncodedListStatusText` (tag 446, optional).
@@ -228,16 +227,14 @@ impl ListStatus {
 
     // --- TransactTime (tag 60, UTCTIMESTAMP, optional) ---
 
-    /// Set `TransactTime` (tag 60, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, optional).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRANSACT_TIME, v);
     }
 
-    /// `TransactTime` (tag 60, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, optional).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -250,7 +247,7 @@ impl ListStatus {
 
     /// Set `TotNoOrders` (tag 68, required).
     pub fn set_tot_no_orders(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::TOT_NO_ORDERS, v.to_string());
+        self.msg.body_mut().set_field(tags::TOT_NO_ORDERS, v);
     }
 
     /// `TotNoOrders` (tag 68, required).
@@ -361,11 +358,9 @@ impl NoOrdersEntry<'_> {
         self.inner.has_field(tags::SECONDARY_CL_ORD_ID)
     }
 
-    /// `CumQty` (tag 14, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `CumQty` (tag 14, required).
     pub fn cum_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::CUM_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::CUM_QTY)
+        self.inner.get_field::<Decimal>(tags::CUM_QTY)
     }
 
     /// Whether `CumQty` (tag 14) is set. Presence only: a set but malformed
@@ -389,11 +384,9 @@ impl NoOrdersEntry<'_> {
         self.inner.has_field(tags::ORD_STATUS)
     }
 
-    /// `WorkingIndicator` (tag 636, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `WorkingIndicator` (tag 636, optional).
     pub fn working_indicator(&self) -> Result<bool, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::WORKING_INDICATOR)?;
-        convert::parse_fix_bool(&raw, tags::WORKING_INDICATOR)
+        self.inner.get_field::<bool>(tags::WORKING_INDICATOR)
     }
 
     /// Whether `WorkingIndicator` (tag 636) is set. Presence only: a set but malformed
@@ -402,11 +395,9 @@ impl NoOrdersEntry<'_> {
         self.inner.has_field(tags::WORKING_INDICATOR)
     }
 
-    /// `LeavesQty` (tag 151, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `LeavesQty` (tag 151, required).
     pub fn leaves_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::LEAVES_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::LEAVES_QTY)
+        self.inner.get_field::<Decimal>(tags::LEAVES_QTY)
     }
 
     /// Whether `LeavesQty` (tag 151) is set. Presence only: a set but malformed
@@ -415,11 +406,9 @@ impl NoOrdersEntry<'_> {
         self.inner.has_field(tags::LEAVES_QTY)
     }
 
-    /// `CxlQty` (tag 84, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `CxlQty` (tag 84, required).
     pub fn cxl_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::CXL_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::CXL_QTY)
+        self.inner.get_field::<Decimal>(tags::CXL_QTY)
     }
 
     /// Whether `CxlQty` (tag 84) is set. Presence only: a set but malformed
@@ -428,11 +417,9 @@ impl NoOrdersEntry<'_> {
         self.inner.has_field(tags::CXL_QTY)
     }
 
-    /// `AvgPx` (tag 6, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `AvgPx` (tag 6, required).
     pub fn avg_px(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::AVG_PX)?;
-        convert::parse_fix_decimal(&raw, tags::AVG_PX)
+        self.inner.get_field::<Decimal>(tags::AVG_PX)
     }
 
     /// Whether `AvgPx` (tag 6) is set. Presence only: a set but malformed
@@ -504,62 +491,62 @@ impl NoOrdersEntryMut<'_> {
 
     /// Set `ClOrdID` (tag 11, required).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.inner.set_field(tags::CL_ORD_ID, v.to_string());
+        self.inner.set_field(tags::CL_ORD_ID, v);
     }
 
     /// Set `SecondaryClOrdID` (tag 526, optional).
     pub fn set_secondary_cl_ord_id(&mut self, v: &str) {
-        self.inner.set_field(tags::SECONDARY_CL_ORD_ID, v.to_string());
+        self.inner.set_field(tags::SECONDARY_CL_ORD_ID, v);
     }
 
-    /// Set `CumQty` (tag 14, required); written in FIX `QTY` format.
+    /// Set `CumQty` (tag 14, required).
     pub fn set_cum_qty(&mut self, v: Decimal) {
-        self.inner.set_field(tags::CUM_QTY, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::CUM_QTY, v);
     }
 
     /// Set `OrdStatus` (tag 39, required).
     pub fn set_ord_status(&mut self, v: fields::OrdStatus) {
-        self.inner.set_field(tags::ORD_STATUS, v.to_fix().to_string());
+        self.inner.set_field(tags::ORD_STATUS, v.to_fix());
     }
 
-    /// Set `WorkingIndicator` (tag 636, optional); written in FIX `BOOLEAN` format.
+    /// Set `WorkingIndicator` (tag 636, optional).
     pub fn set_working_indicator(&mut self, v: bool) {
-        self.inner.set_field(tags::WORKING_INDICATOR, convert::format_fix_bool(v));
+        self.inner.set_field(tags::WORKING_INDICATOR, v);
     }
 
-    /// Set `LeavesQty` (tag 151, required); written in FIX `QTY` format.
+    /// Set `LeavesQty` (tag 151, required).
     pub fn set_leaves_qty(&mut self, v: Decimal) {
-        self.inner.set_field(tags::LEAVES_QTY, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::LEAVES_QTY, v);
     }
 
-    /// Set `CxlQty` (tag 84, required); written in FIX `QTY` format.
+    /// Set `CxlQty` (tag 84, required).
     pub fn set_cxl_qty(&mut self, v: Decimal) {
-        self.inner.set_field(tags::CXL_QTY, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::CXL_QTY, v);
     }
 
-    /// Set `AvgPx` (tag 6, required); written in FIX `PRICE` format.
+    /// Set `AvgPx` (tag 6, required).
     pub fn set_avg_px(&mut self, v: Decimal) {
-        self.inner.set_field(tags::AVG_PX, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::AVG_PX, v);
     }
 
     /// Set `OrdRejReason` (tag 103, optional).
     pub fn set_ord_rej_reason(&mut self, v: fields::OrdRejReason) {
-        self.inner.set_field(tags::ORD_REJ_REASON, v.to_fix().to_string());
+        self.inner.set_field(tags::ORD_REJ_REASON, v.to_fix());
     }
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.inner.set_field(tags::TEXT, v.to_string());
+        self.inner.set_field(tags::TEXT, v);
     }
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.inner.set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.inner.set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.inner.set_field(tags::ENCODED_TEXT, v.to_string());
+        self.inner.set_field(tags::ENCODED_TEXT, v);
     }
 }
 

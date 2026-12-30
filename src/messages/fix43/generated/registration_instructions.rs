@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl RegistrationInstructions {
 
     /// Set `RegistID` (tag 513, required).
     pub fn set_regist_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_ID, v);
     }
 
     /// `RegistID` (tag 513, required).
@@ -96,7 +95,7 @@ impl RegistrationInstructions {
 
     /// Set `RegistTransType` (tag 514, required).
     pub fn set_regist_trans_type(&mut self, v: fields::RegistTransType) {
-        self.msg.body_mut().set_field(tags::REGIST_TRANS_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::REGIST_TRANS_TYPE, v.to_fix());
     }
 
     /// `RegistTransType` (tag 514, required). `Err(InvalidFormat)` if the value isn't one
@@ -118,7 +117,7 @@ impl RegistrationInstructions {
 
     /// Set `RegistRefID` (tag 508, required).
     pub fn set_regist_ref_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_REF_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_REF_ID, v);
     }
 
     /// `RegistRefID` (tag 508, required).
@@ -136,7 +135,7 @@ impl RegistrationInstructions {
 
     /// Set `ClOrdID` (tag 11, optional).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_ID, v);
     }
 
     /// `ClOrdID` (tag 11, optional).
@@ -154,7 +153,7 @@ impl RegistrationInstructions {
 
     /// Set `Account` (tag 1, optional).
     pub fn set_account(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ACCOUNT, v.to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT, v);
     }
 
     /// `Account` (tag 1, optional).
@@ -172,7 +171,7 @@ impl RegistrationInstructions {
 
     /// Set `RegistAcctType` (tag 493, optional).
     pub fn set_regist_acct_type(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REGIST_ACCT_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::REGIST_ACCT_TYPE, v);
     }
 
     /// `RegistAcctType` (tag 493, optional).
@@ -190,7 +189,7 @@ impl RegistrationInstructions {
 
     /// Set `TaxAdvantageType` (tag 495, optional).
     pub fn set_tax_advantage_type(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::TAX_ADVANTAGE_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::TAX_ADVANTAGE_TYPE, v);
     }
 
     /// `TaxAdvantageType` (tag 495, optional).
@@ -208,7 +207,7 @@ impl RegistrationInstructions {
 
     /// Set `OwnershipType` (tag 517, optional).
     pub fn set_ownership_type(&mut self, v: char) {
-        self.msg.body_mut().set_field(tags::OWNERSHIP_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::OWNERSHIP_TYPE, v);
     }
 
     /// `OwnershipType` (tag 517, optional).
@@ -444,22 +443,22 @@ impl NoPartyIdsEntryMut<'_> {
 
     /// Set `PartyID` (tag 448, optional).
     pub fn set_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_ID, v);
     }
 
     /// Set `PartyIDSource` (tag 447, optional).
     pub fn set_party_id_source(&mut self, v: fields::PartyIdSource) {
-        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `PartyRole` (tag 452, optional).
     pub fn set_party_role(&mut self, v: fields::PartyRole) {
-        self.inner.set_field(tags::PARTY_ROLE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ROLE, v.to_fix());
     }
 
     /// Set `PartySubID` (tag 523, optional).
     pub fn set_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_SUB_ID, v);
     }
 }
 
@@ -610,11 +609,9 @@ impl NoRegistDtlsEntry<'_> {
         self.inner.has_field(tags::OWNER_TYPE)
     }
 
-    /// `DateOfBirth` (tag 486, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `DateOfBirth` (tag 486, optional).
     pub fn date_of_birth(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::DATE_OF_BIRTH)?;
-        convert::parse_fix_date(&raw, tags::DATE_OF_BIRTH)
+        self.inner.get_field::<NaiveDate>(tags::DATE_OF_BIRTH)
     }
 
     /// Whether `DateOfBirth` (tag 486) is set. Presence only: a set but malformed
@@ -655,37 +652,37 @@ impl NoRegistDtlsEntryMut<'_> {
 
     /// Set `RegistDetls` (tag 509, optional).
     pub fn set_regist_detls(&mut self, v: &str) {
-        self.inner.set_field(tags::REGIST_DETLS, v.to_string());
+        self.inner.set_field(tags::REGIST_DETLS, v);
     }
 
     /// Set `RegistEmail` (tag 511, optional).
     pub fn set_regist_email(&mut self, v: &str) {
-        self.inner.set_field(tags::REGIST_EMAIL, v.to_string());
+        self.inner.set_field(tags::REGIST_EMAIL, v);
     }
 
     /// Set `MailingDtls` (tag 474, optional).
     pub fn set_mailing_dtls(&mut self, v: &str) {
-        self.inner.set_field(tags::MAILING_DTLS, v.to_string());
+        self.inner.set_field(tags::MAILING_DTLS, v);
     }
 
     /// Set `MailingInst` (tag 482, optional).
     pub fn set_mailing_inst(&mut self, v: &str) {
-        self.inner.set_field(tags::MAILING_INST, v.to_string());
+        self.inner.set_field(tags::MAILING_INST, v);
     }
 
     /// Set `OwnerType` (tag 522, optional).
     pub fn set_owner_type(&mut self, v: fields::OwnerType) {
-        self.inner.set_field(tags::OWNER_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::OWNER_TYPE, v.to_fix());
     }
 
-    /// Set `DateOfBirth` (tag 486, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `DateOfBirth` (tag 486, optional).
     pub fn set_date_of_birth(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::DATE_OF_BIRTH, convert::format_fix_date(v));
+        self.inner.set_field(tags::DATE_OF_BIRTH, v);
     }
 
     /// Set `InvestorCountryOfResidence` (tag 475, optional).
     pub fn set_investor_country_of_residence(&mut self, v: &str) {
-        self.inner.set_field(tags::INVESTOR_COUNTRY_OF_RESIDENCE, v.to_string());
+        self.inner.set_field(tags::INVESTOR_COUNTRY_OF_RESIDENCE, v);
     }
 
     /// The `NoNestedPartyIds` group (count tag `NO_NESTED_PARTY_IDS`, optional) for editing, or `None` if
@@ -865,22 +862,22 @@ impl NoNestedPartyIdsEntryMut<'_> {
 
     /// Set `NestedPartyID` (tag 524, optional).
     pub fn set_nested_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::NESTED_PARTY_ID, v.to_string());
+        self.inner.set_field(tags::NESTED_PARTY_ID, v);
     }
 
     /// Set `NestedPartyIDSource` (tag 525, optional).
     pub fn set_nested_party_id_source(&mut self, v: char) {
-        self.inner.set_field(tags::NESTED_PARTY_ID_SOURCE, v.to_string());
+        self.inner.set_field(tags::NESTED_PARTY_ID_SOURCE, v);
     }
 
     /// Set `NestedPartyRole` (tag 538, optional).
     pub fn set_nested_party_role(&mut self, v: i32) {
-        self.inner.set_field(tags::NESTED_PARTY_ROLE, v.to_string());
+        self.inner.set_field(tags::NESTED_PARTY_ROLE, v);
     }
 
     /// Set `NestedPartySubID` (tag 545, optional).
     pub fn set_nested_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::NESTED_PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::NESTED_PARTY_SUB_ID, v);
     }
 }
 
@@ -1075,42 +1072,42 @@ impl NoDistribInstsEntryMut<'_> {
 
     /// Set `DistribPaymentMethod` (tag 477, optional).
     pub fn set_distrib_payment_method(&mut self, v: i32) {
-        self.inner.set_field(tags::DISTRIB_PAYMENT_METHOD, v.to_string());
+        self.inner.set_field(tags::DISTRIB_PAYMENT_METHOD, v);
     }
 
     /// Set `DistribPercentage` (tag 512, optional).
     pub fn set_distrib_percentage(&mut self, v: f64) {
-        self.inner.set_field(tags::DISTRIB_PERCENTAGE, v.to_string());
+        self.inner.set_field(tags::DISTRIB_PERCENTAGE, v);
     }
 
     /// Set `CashDistribCurr` (tag 478, optional).
     pub fn set_cash_distrib_curr(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_CURR, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_CURR, v);
     }
 
     /// Set `CashDistribAgentName` (tag 498, optional).
     pub fn set_cash_distrib_agent_name(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_AGENT_NAME, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_AGENT_NAME, v);
     }
 
     /// Set `CashDistribAgentCode` (tag 499, optional).
     pub fn set_cash_distrib_agent_code(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_AGENT_CODE, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_AGENT_CODE, v);
     }
 
     /// Set `CashDistribAgentAcctNumber` (tag 500, optional).
     pub fn set_cash_distrib_agent_acct_number(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_AGENT_ACCT_NUMBER, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_AGENT_ACCT_NUMBER, v);
     }
 
     /// Set `CashDistribPayRef` (tag 501, optional).
     pub fn set_cash_distrib_pay_ref(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_PAY_REF, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_PAY_REF, v);
     }
 
     /// Set `CashDistribAgentAcctName` (tag 502, optional).
     pub fn set_cash_distrib_agent_acct_name(&mut self, v: &str) {
-        self.inner.set_field(tags::CASH_DISTRIB_AGENT_ACCT_NAME, v.to_string());
+        self.inner.set_field(tags::CASH_DISTRIB_AGENT_ACCT_NAME, v);
     }
 }
 

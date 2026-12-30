@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl OrderCancelRequest {
 
     /// Set `OrigClOrdID` (tag 41, required).
     pub fn set_orig_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ORIG_CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ORIG_CL_ORD_ID, v);
     }
 
     /// `OrigClOrdID` (tag 41, required).
@@ -96,7 +95,7 @@ impl OrderCancelRequest {
 
     /// Set `OrderID` (tag 37, optional).
     pub fn set_order_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ORDER_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ORDER_ID, v);
     }
 
     /// `OrderID` (tag 37, optional).
@@ -114,7 +113,7 @@ impl OrderCancelRequest {
 
     /// Set `ClOrdID` (tag 11, required).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_ID, v);
     }
 
     /// `ClOrdID` (tag 11, required).
@@ -132,7 +131,7 @@ impl OrderCancelRequest {
 
     /// Set `SecondaryClOrdID` (tag 526, optional).
     pub fn set_secondary_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECONDARY_CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECONDARY_CL_ORD_ID, v);
     }
 
     /// `SecondaryClOrdID` (tag 526, optional).
@@ -150,7 +149,7 @@ impl OrderCancelRequest {
 
     /// Set `ClOrdLinkID` (tag 583, optional).
     pub fn set_cl_ord_link_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_LINK_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_LINK_ID, v);
     }
 
     /// `ClOrdLinkID` (tag 583, optional).
@@ -168,7 +167,7 @@ impl OrderCancelRequest {
 
     /// Set `ListID` (tag 66, optional).
     pub fn set_list_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LIST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::LIST_ID, v);
     }
 
     /// `ListID` (tag 66, optional).
@@ -184,18 +183,14 @@ impl OrderCancelRequest {
 
     // --- OrigOrdModTime (tag 586, UTCTIMESTAMP, optional) ---
 
-    /// Set `OrigOrdModTime` (tag 586, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `OrigOrdModTime` (tag 586, optional).
     pub fn set_orig_ord_mod_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::ORIG_ORD_MOD_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::ORIG_ORD_MOD_TIME, v);
     }
 
-    /// `OrigOrdModTime` (tag 586, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `OrigOrdModTime` (tag 586, optional).
     pub fn orig_ord_mod_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::ORIG_ORD_MOD_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::ORIG_ORD_MOD_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::ORIG_ORD_MOD_TIME)
     }
 
     /// Whether `OrigOrdModTime` (tag 586) is set. Presence only: a set but malformed
@@ -208,7 +203,7 @@ impl OrderCancelRequest {
 
     /// Set `Account` (tag 1, optional).
     pub fn set_account(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ACCOUNT, v.to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT, v);
     }
 
     /// `Account` (tag 1, optional).
@@ -226,7 +221,7 @@ impl OrderCancelRequest {
 
     /// Set `AccountType` (tag 581, optional).
     pub fn set_account_type(&mut self, v: fields::AccountType) {
-        self.msg.body_mut().set_field(tags::ACCOUNT_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT_TYPE, v.to_fix());
     }
 
     /// `AccountType` (tag 581, optional). `Err(InvalidFormat)` if the value isn't one
@@ -248,7 +243,7 @@ impl OrderCancelRequest {
 
     /// Set `Symbol` (tag 55, required).
     pub fn set_symbol(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SYMBOL, v.to_string());
+        self.msg.body_mut().set_field(tags::SYMBOL, v);
     }
 
     /// `Symbol` (tag 55, required).
@@ -266,7 +261,7 @@ impl OrderCancelRequest {
 
     /// Set `SymbolSfx` (tag 65, optional).
     pub fn set_symbol_sfx(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SYMBOL_SFX, v.to_string());
+        self.msg.body_mut().set_field(tags::SYMBOL_SFX, v);
     }
 
     /// `SymbolSfx` (tag 65, optional).
@@ -284,7 +279,7 @@ impl OrderCancelRequest {
 
     /// Set `SecurityID` (tag 48, optional).
     pub fn set_security_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_ID, v);
     }
 
     /// `SecurityID` (tag 48, optional).
@@ -302,7 +297,7 @@ impl OrderCancelRequest {
 
     /// Set `SecurityIDSource` (tag 22, optional).
     pub fn set_security_id_source(&mut self, v: fields::SecurityIdSource) {
-        self.msg.body_mut().set_field(tags::SECURITY_ID_SOURCE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_ID_SOURCE, v.to_fix());
     }
 
     /// `SecurityIDSource` (tag 22, optional). `Err(InvalidFormat)` if the value isn't one
@@ -324,7 +319,7 @@ impl OrderCancelRequest {
 
     /// Set `Product` (tag 460, optional).
     pub fn set_product(&mut self, v: fields::Product) {
-        self.msg.body_mut().set_field(tags::PRODUCT, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::PRODUCT, v.to_fix());
     }
 
     /// `Product` (tag 460, optional). `Err(InvalidFormat)` if the value isn't one
@@ -344,7 +339,7 @@ impl OrderCancelRequest {
 
     /// Set `CFICode` (tag 461, optional).
     pub fn set_cfi_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CFI_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::CFI_CODE, v);
     }
 
     /// `CFICode` (tag 461, optional).
@@ -362,7 +357,7 @@ impl OrderCancelRequest {
 
     /// Set `SecurityType` (tag 167, optional).
     pub fn set_security_type(&mut self, v: fields::SecurityType) {
-        self.msg.body_mut().set_field(tags::SECURITY_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_TYPE, v.to_fix());
     }
 
     /// `SecurityType` (tag 167, optional). `Err(InvalidFormat)` if the value isn't one
@@ -384,7 +379,7 @@ impl OrderCancelRequest {
 
     /// Set `MaturityMonthYear` (tag 200, optional).
     pub fn set_maturity_month_year(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::MATURITY_MONTH_YEAR, v.to_string());
+        self.msg.body_mut().set_field(tags::MATURITY_MONTH_YEAR, v);
     }
 
     /// `MaturityMonthYear` (tag 200, optional).
@@ -400,16 +395,14 @@ impl OrderCancelRequest {
 
     // --- MaturityDate (tag 541, LOCALMKTDATE, optional) ---
 
-    /// Set `MaturityDate` (tag 541, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `MaturityDate` (tag 541, optional).
     pub fn set_maturity_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::MATURITY_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::MATURITY_DATE, v);
     }
 
-    /// `MaturityDate` (tag 541, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `MaturityDate` (tag 541, optional).
     pub fn maturity_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::MATURITY_DATE)?;
-        convert::parse_fix_date(&raw, tags::MATURITY_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::MATURITY_DATE)
     }
 
     /// Whether `MaturityDate` (tag 541) is set. Presence only: a set but malformed
@@ -420,16 +413,14 @@ impl OrderCancelRequest {
 
     // --- CouponPaymentDate (tag 224, UTCDATE, optional) ---
 
-    /// Set `CouponPaymentDate` (tag 224, optional); written in FIX `UTCDATE` format.
+    /// Set `CouponPaymentDate` (tag 224, optional).
     pub fn set_coupon_payment_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::COUPON_PAYMENT_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::COUPON_PAYMENT_DATE, v);
     }
 
-    /// `CouponPaymentDate` (tag 224, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `CouponPaymentDate` (tag 224, optional).
     pub fn coupon_payment_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::COUPON_PAYMENT_DATE)?;
-        convert::parse_fix_date(&raw, tags::COUPON_PAYMENT_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::COUPON_PAYMENT_DATE)
     }
 
     /// Whether `CouponPaymentDate` (tag 224) is set. Presence only: a set but malformed
@@ -440,16 +431,14 @@ impl OrderCancelRequest {
 
     // --- IssueDate (tag 225, UTCDATE, optional) ---
 
-    /// Set `IssueDate` (tag 225, optional); written in FIX `UTCDATE` format.
+    /// Set `IssueDate` (tag 225, optional).
     pub fn set_issue_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::ISSUE_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::ISSUE_DATE, v);
     }
 
-    /// `IssueDate` (tag 225, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `IssueDate` (tag 225, optional).
     pub fn issue_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::ISSUE_DATE)?;
-        convert::parse_fix_date(&raw, tags::ISSUE_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::ISSUE_DATE)
     }
 
     /// Whether `IssueDate` (tag 225) is set. Presence only: a set but malformed
@@ -462,7 +451,7 @@ impl OrderCancelRequest {
 
     /// Set `RepoCollateralSecurityType` (tag 239, optional).
     pub fn set_repo_collateral_security_type(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REPO_COLLATERAL_SECURITY_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::REPO_COLLATERAL_SECURITY_TYPE, v);
     }
 
     /// `RepoCollateralSecurityType` (tag 239, optional).
@@ -480,7 +469,7 @@ impl OrderCancelRequest {
 
     /// Set `RepurchaseTerm` (tag 226, optional).
     pub fn set_repurchase_term(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::REPURCHASE_TERM, v.to_string());
+        self.msg.body_mut().set_field(tags::REPURCHASE_TERM, v);
     }
 
     /// `RepurchaseTerm` (tag 226, optional).
@@ -498,7 +487,7 @@ impl OrderCancelRequest {
 
     /// Set `RepurchaseRate` (tag 227, optional).
     pub fn set_repurchase_rate(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::REPURCHASE_RATE, v.to_string());
+        self.msg.body_mut().set_field(tags::REPURCHASE_RATE, v);
     }
 
     /// `RepurchaseRate` (tag 227, optional).
@@ -516,7 +505,7 @@ impl OrderCancelRequest {
 
     /// Set `Factor` (tag 228, optional).
     pub fn set_factor(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::FACTOR, v.to_string());
+        self.msg.body_mut().set_field(tags::FACTOR, v);
     }
 
     /// `Factor` (tag 228, optional).
@@ -534,7 +523,7 @@ impl OrderCancelRequest {
 
     /// Set `CreditRating` (tag 255, optional).
     pub fn set_credit_rating(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CREDIT_RATING, v.to_string());
+        self.msg.body_mut().set_field(tags::CREDIT_RATING, v);
     }
 
     /// `CreditRating` (tag 255, optional).
@@ -552,7 +541,7 @@ impl OrderCancelRequest {
 
     /// Set `InstrRegistry` (tag 543, optional).
     pub fn set_instr_registry(&mut self, v: fields::InstrRegistry) {
-        self.msg.body_mut().set_field(tags::INSTR_REGISTRY, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::INSTR_REGISTRY, v.to_fix());
     }
 
     /// `InstrRegistry` (tag 543, optional). `Err(InvalidFormat)` if the value isn't one
@@ -574,7 +563,7 @@ impl OrderCancelRequest {
 
     /// Set `CountryOfIssue` (tag 470, optional).
     pub fn set_country_of_issue(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::COUNTRY_OF_ISSUE, v.to_string());
+        self.msg.body_mut().set_field(tags::COUNTRY_OF_ISSUE, v);
     }
 
     /// `CountryOfIssue` (tag 470, optional).
@@ -592,7 +581,7 @@ impl OrderCancelRequest {
 
     /// Set `StateOrProvinceOfIssue` (tag 471, optional).
     pub fn set_state_or_province_of_issue(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::STATE_OR_PROVINCE_OF_ISSUE, v.to_string());
+        self.msg.body_mut().set_field(tags::STATE_OR_PROVINCE_OF_ISSUE, v);
     }
 
     /// `StateOrProvinceOfIssue` (tag 471, optional).
@@ -610,7 +599,7 @@ impl OrderCancelRequest {
 
     /// Set `LocaleOfIssue` (tag 472, optional).
     pub fn set_locale_of_issue(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LOCALE_OF_ISSUE, v.to_string());
+        self.msg.body_mut().set_field(tags::LOCALE_OF_ISSUE, v);
     }
 
     /// `LocaleOfIssue` (tag 472, optional).
@@ -626,16 +615,14 @@ impl OrderCancelRequest {
 
     // --- RedemptionDate (tag 240, UTCDATE, optional) ---
 
-    /// Set `RedemptionDate` (tag 240, optional); written in FIX `UTCDATE` format.
+    /// Set `RedemptionDate` (tag 240, optional).
     pub fn set_redemption_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::REDEMPTION_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::REDEMPTION_DATE, v);
     }
 
-    /// `RedemptionDate` (tag 240, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `RedemptionDate` (tag 240, optional).
     pub fn redemption_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::REDEMPTION_DATE)?;
-        convert::parse_fix_date(&raw, tags::REDEMPTION_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::REDEMPTION_DATE)
     }
 
     /// Whether `RedemptionDate` (tag 240) is set. Presence only: a set but malformed
@@ -646,16 +633,14 @@ impl OrderCancelRequest {
 
     // --- StrikePrice (tag 202, PRICE, optional) ---
 
-    /// Set `StrikePrice` (tag 202, optional); written in FIX `PRICE` format.
+    /// Set `StrikePrice` (tag 202, optional).
     pub fn set_strike_price(&mut self, v: Decimal) {
-        self.msg.body_mut().set_field(tags::STRIKE_PRICE, convert::format_fix_decimal(v));
+        self.msg.body_mut().set_field(tags::STRIKE_PRICE, v);
     }
 
-    /// `StrikePrice` (tag 202, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `StrikePrice` (tag 202, optional).
     pub fn strike_price(&self) -> Result<Decimal, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::STRIKE_PRICE)?;
-        convert::parse_fix_decimal(&raw, tags::STRIKE_PRICE)
+        self.msg.body().get_field::<Decimal>(tags::STRIKE_PRICE)
     }
 
     /// Whether `StrikePrice` (tag 202) is set. Presence only: a set but malformed
@@ -668,7 +653,7 @@ impl OrderCancelRequest {
 
     /// Set `OptAttribute` (tag 206, optional).
     pub fn set_opt_attribute(&mut self, v: char) {
-        self.msg.body_mut().set_field(tags::OPT_ATTRIBUTE, v.to_string());
+        self.msg.body_mut().set_field(tags::OPT_ATTRIBUTE, v);
     }
 
     /// `OptAttribute` (tag 206, optional).
@@ -686,7 +671,7 @@ impl OrderCancelRequest {
 
     /// Set `ContractMultiplier` (tag 231, optional).
     pub fn set_contract_multiplier(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::CONTRACT_MULTIPLIER, v.to_string());
+        self.msg.body_mut().set_field(tags::CONTRACT_MULTIPLIER, v);
     }
 
     /// `ContractMultiplier` (tag 231, optional).
@@ -704,7 +689,7 @@ impl OrderCancelRequest {
 
     /// Set `CouponRate` (tag 223, optional).
     pub fn set_coupon_rate(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::COUPON_RATE, v.to_string());
+        self.msg.body_mut().set_field(tags::COUPON_RATE, v);
     }
 
     /// `CouponRate` (tag 223, optional).
@@ -722,7 +707,7 @@ impl OrderCancelRequest {
 
     /// Set `SecurityExchange` (tag 207, optional).
     pub fn set_security_exchange(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_EXCHANGE, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_EXCHANGE, v);
     }
 
     /// `SecurityExchange` (tag 207, optional).
@@ -740,7 +725,7 @@ impl OrderCancelRequest {
 
     /// Set `Issuer` (tag 106, optional).
     pub fn set_issuer(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ISSUER, v.to_string());
+        self.msg.body_mut().set_field(tags::ISSUER, v);
     }
 
     /// `Issuer` (tag 106, optional).
@@ -758,7 +743,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedIssuerLen` (tag 348, optional).
     pub fn set_encoded_issuer_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_ISSUER_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_ISSUER_LEN, v);
     }
 
     /// `EncodedIssuerLen` (tag 348, optional).
@@ -776,7 +761,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedIssuer` (tag 349, optional).
     pub fn set_encoded_issuer(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_ISSUER, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_ISSUER, v);
     }
 
     /// `EncodedIssuer` (tag 349, optional).
@@ -794,7 +779,7 @@ impl OrderCancelRequest {
 
     /// Set `SecurityDesc` (tag 107, optional).
     pub fn set_security_desc(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_DESC, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_DESC, v);
     }
 
     /// `SecurityDesc` (tag 107, optional).
@@ -812,7 +797,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedSecurityDescLen` (tag 350, optional).
     pub fn set_encoded_security_desc_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_SECURITY_DESC_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_SECURITY_DESC_LEN, v);
     }
 
     /// `EncodedSecurityDescLen` (tag 350, optional).
@@ -830,7 +815,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedSecurityDesc` (tag 351, optional).
     pub fn set_encoded_security_desc(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_SECURITY_DESC, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_SECURITY_DESC, v);
     }
 
     /// `EncodedSecurityDesc` (tag 351, optional).
@@ -848,7 +833,7 @@ impl OrderCancelRequest {
 
     /// Set `Side` (tag 54, required).
     pub fn set_side(&mut self, v: fields::Side) {
-        self.msg.body_mut().set_field(tags::SIDE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SIDE, v.to_fix());
     }
 
     /// `Side` (tag 54, required). `Err(InvalidFormat)` if the value isn't one
@@ -866,16 +851,14 @@ impl OrderCancelRequest {
 
     // --- TransactTime (tag 60, UTCTIMESTAMP, required) ---
 
-    /// Set `TransactTime` (tag 60, required); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, required).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRANSACT_TIME, v);
     }
 
-    /// `TransactTime` (tag 60, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, required).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -886,16 +869,14 @@ impl OrderCancelRequest {
 
     // --- OrderQty (tag 38, QTY, optional) ---
 
-    /// Set `OrderQty` (tag 38, optional); written in FIX `QTY` format.
+    /// Set `OrderQty` (tag 38, optional).
     pub fn set_order_qty(&mut self, v: Decimal) {
-        self.msg.body_mut().set_field(tags::ORDER_QTY, convert::format_fix_decimal(v));
+        self.msg.body_mut().set_field(tags::ORDER_QTY, v);
     }
 
-    /// `OrderQty` (tag 38, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `OrderQty` (tag 38, optional).
     pub fn order_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::ORDER_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::ORDER_QTY)
+        self.msg.body().get_field::<Decimal>(tags::ORDER_QTY)
     }
 
     /// Whether `OrderQty` (tag 38) is set. Presence only: a set but malformed
@@ -906,16 +887,14 @@ impl OrderCancelRequest {
 
     // --- CashOrderQty (tag 152, QTY, optional) ---
 
-    /// Set `CashOrderQty` (tag 152, optional); written in FIX `QTY` format.
+    /// Set `CashOrderQty` (tag 152, optional).
     pub fn set_cash_order_qty(&mut self, v: Decimal) {
-        self.msg.body_mut().set_field(tags::CASH_ORDER_QTY, convert::format_fix_decimal(v));
+        self.msg.body_mut().set_field(tags::CASH_ORDER_QTY, v);
     }
 
-    /// `CashOrderQty` (tag 152, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `CashOrderQty` (tag 152, optional).
     pub fn cash_order_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::CASH_ORDER_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::CASH_ORDER_QTY)
+        self.msg.body().get_field::<Decimal>(tags::CASH_ORDER_QTY)
     }
 
     /// Whether `CashOrderQty` (tag 152) is set. Presence only: a set but malformed
@@ -928,7 +907,7 @@ impl OrderCancelRequest {
 
     /// Set `OrderPercent` (tag 516, optional).
     pub fn set_order_percent(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::ORDER_PERCENT, v.to_string());
+        self.msg.body_mut().set_field(tags::ORDER_PERCENT, v);
     }
 
     /// `OrderPercent` (tag 516, optional).
@@ -946,7 +925,7 @@ impl OrderCancelRequest {
 
     /// Set `RoundingDirection` (tag 468, optional).
     pub fn set_rounding_direction(&mut self, v: char) {
-        self.msg.body_mut().set_field(tags::ROUNDING_DIRECTION, v.to_string());
+        self.msg.body_mut().set_field(tags::ROUNDING_DIRECTION, v);
     }
 
     /// `RoundingDirection` (tag 468, optional).
@@ -964,7 +943,7 @@ impl OrderCancelRequest {
 
     /// Set `RoundingModulus` (tag 469, optional).
     pub fn set_rounding_modulus(&mut self, v: f64) {
-        self.msg.body_mut().set_field(tags::ROUNDING_MODULUS, v.to_string());
+        self.msg.body_mut().set_field(tags::ROUNDING_MODULUS, v);
     }
 
     /// `RoundingModulus` (tag 469, optional).
@@ -982,7 +961,7 @@ impl OrderCancelRequest {
 
     /// Set `ComplianceID` (tag 376, optional).
     pub fn set_compliance_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::COMPLIANCE_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::COMPLIANCE_ID, v);
     }
 
     /// `ComplianceID` (tag 376, optional).
@@ -1000,7 +979,7 @@ impl OrderCancelRequest {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -1018,7 +997,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -1036,7 +1015,7 @@ impl OrderCancelRequest {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
@@ -1232,22 +1211,22 @@ impl NoPartyIdsEntryMut<'_> {
 
     /// Set `PartyID` (tag 448, optional).
     pub fn set_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_ID, v);
     }
 
     /// Set `PartyIDSource` (tag 447, optional).
     pub fn set_party_id_source(&mut self, v: fields::PartyIdSource) {
-        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `PartyRole` (tag 452, optional).
     pub fn set_party_role(&mut self, v: fields::PartyRole) {
-        self.inner.set_field(tags::PARTY_ROLE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ROLE, v.to_fix());
     }
 
     /// Set `PartySubID` (tag 523, optional).
     pub fn set_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_SUB_ID, v);
     }
 }
 
@@ -1368,12 +1347,12 @@ impl NoSecurityAltIdEntryMut<'_> {
 
     /// Set `SecurityAltID` (tag 455, optional).
     pub fn set_security_alt_id(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_ALT_ID, v.to_string());
+        self.inner.set_field(tags::SECURITY_ALT_ID, v);
     }
 
     /// Set `SecurityAltIDSource` (tag 456, optional).
     pub fn set_security_alt_id_source(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_ALT_ID_SOURCE, v.to_string());
+        self.inner.set_field(tags::SECURITY_ALT_ID_SOURCE, v);
     }
 }
 

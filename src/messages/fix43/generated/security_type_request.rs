@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl SecurityTypeRequest {
 
     /// Set `SecurityReqID` (tag 320, required).
     pub fn set_security_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_REQ_ID, v);
     }
 
     /// `SecurityReqID` (tag 320, required).
@@ -96,7 +95,7 @@ impl SecurityTypeRequest {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -114,7 +113,7 @@ impl SecurityTypeRequest {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -132,7 +131,7 @@ impl SecurityTypeRequest {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
@@ -150,7 +149,7 @@ impl SecurityTypeRequest {
 
     /// Set `TradingSessionID` (tag 336, optional).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// `TradingSessionID` (tag 336, optional).
@@ -168,7 +167,7 @@ impl SecurityTypeRequest {
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
     /// `TradingSessionSubID` (tag 625, optional).

@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl SecurityTypes {
 
     /// Set `SecurityReqID` (tag 320, required).
     pub fn set_security_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_REQ_ID, v);
     }
 
     /// `SecurityReqID` (tag 320, required).
@@ -96,7 +95,7 @@ impl SecurityTypes {
 
     /// Set `SecurityResponseID` (tag 322, required).
     pub fn set_security_response_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_RESPONSE_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_RESPONSE_ID, v);
     }
 
     /// `SecurityResponseID` (tag 322, required).
@@ -114,7 +113,7 @@ impl SecurityTypes {
 
     /// Set `SecurityResponseType` (tag 323, required).
     pub fn set_security_response_type(&mut self, v: fields::SecurityResponseType) {
-        self.msg.body_mut().set_field(tags::SECURITY_RESPONSE_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_RESPONSE_TYPE, v.to_fix());
     }
 
     /// `SecurityResponseType` (tag 323, required). `Err(InvalidFormat)` if the value isn't one
@@ -136,7 +135,7 @@ impl SecurityTypes {
 
     /// Set `TotalNumSecurityTypes` (tag 557, optional).
     pub fn set_total_num_security_types(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::TOTAL_NUM_SECURITY_TYPES, v.to_string());
+        self.msg.body_mut().set_field(tags::TOTAL_NUM_SECURITY_TYPES, v);
     }
 
     /// `TotalNumSecurityTypes` (tag 557, optional).
@@ -154,7 +153,7 @@ impl SecurityTypes {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -172,7 +171,7 @@ impl SecurityTypes {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -190,7 +189,7 @@ impl SecurityTypes {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
@@ -208,7 +207,7 @@ impl SecurityTypes {
 
     /// Set `TradingSessionID` (tag 336, optional).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// `TradingSessionID` (tag 336, optional).
@@ -226,7 +225,7 @@ impl SecurityTypes {
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
     /// `TradingSessionSubID` (tag 625, optional).
@@ -244,7 +243,7 @@ impl SecurityTypes {
 
     /// Set `SubscriptionRequestType` (tag 263, optional).
     pub fn set_subscription_request_type(&mut self, v: fields::SubscriptionRequestType) {
-        self.msg.body_mut().set_field(tags::SUBSCRIPTION_REQUEST_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SUBSCRIPTION_REQUEST_TYPE, v.to_fix());
     }
 
     /// `SubscriptionRequestType` (tag 263, optional). `Err(InvalidFormat)` if the value isn't one
@@ -391,17 +390,17 @@ impl NoSecurityTypesEntryMut<'_> {
 
     /// Set `SecurityType` (tag 167, optional).
     pub fn set_security_type(&mut self, v: fields::SecurityType) {
-        self.inner.set_field(tags::SECURITY_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::SECURITY_TYPE, v.to_fix());
     }
 
     /// Set `Product` (tag 460, optional).
     pub fn set_product(&mut self, v: fields::Product) {
-        self.inner.set_field(tags::PRODUCT, v.to_fix().to_string());
+        self.inner.set_field(tags::PRODUCT, v.to_fix());
     }
 
     /// Set `CFICode` (tag 461, optional).
     pub fn set_cfi_code(&mut self, v: &str) {
-        self.inner.set_field(tags::CFI_CODE, v.to_string());
+        self.inner.set_field(tags::CFI_CODE, v);
     }
 }
 

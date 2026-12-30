@@ -69,7 +69,7 @@ struct TagView {
 /// One FIX field as the templates see it. Built once per field by [`field_view`] and shared:
 /// `fields.rs.j2` uses the enum parts (`enum_name`, `wire_type`, `wire_param_type`, `variants`),
 /// `message.rs.j2` the accessor parts (`accessor`, `value_type`, `setter_param`, `tag_const`,
-/// `accessor_uses_enum`, `enum_from_string`, `codec`).
+/// `accessor_uses_enum`, `enum_from_string`).
 /// Flat on purpose: the enum parts are empty for fields without a value list.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct FieldView {
@@ -113,10 +113,6 @@ pub(crate) struct FieldView {
     /// holds one or more space-separated codes (`18=2 9 C`), which one variant can't represent; like
     /// QFJ, those get a plain `String` / `&str` accessor and the enum serves as named codes.
     accessor_uses_enum: bool,
-    /// For a field whose Rust `Display` / `FromStr` don't match the FIX format, the `convert.rs`
-    /// function suffix: the accessors call `convert::format_<codec>` / `convert::parse_<codec>`.
-    /// From [`codec_for`]; `None` for plain fields.
-    codec: Option<&'static str>,
     /// The enum's variants, sorted by wire code. Empty for fields without a value list, and for
     /// BOOLEAN fields (their `Y`/`N` values map to `bool`, not to a yes/no enum).
     variants: Vec<VariantView>,
@@ -324,7 +320,6 @@ pub(crate) fn field_view(fd: &FieldDef) -> FieldView {
             wire_param_type(wire_type)
         },
         variants,
-        codec: codec_for(&fd.fix_type),
         enum_from_string,
         accessor_uses_enum,
         enum_name,
@@ -374,21 +369,6 @@ fn value_type_for(fix_type: &str) -> &'static str {
         "UTCDATE" | "LOCALMKTDATE" => "NaiveDate",
         "UTCTIMEONLY" => "NaiveTime",
         _ => panic!("FIX type {fix_type} has no Rust type mapping"),
-    }
-}
-
-/// The `convert.rs` codec for a FIX type (`FieldView::codec`): the types whose FIX text form
-/// isn't what Rust's `Display` / `FromStr` produce (`Y`/`N`, FIX timestamps / dates / times,
-/// `Decimal` money). Must stay in step with [`value_type_for`]: each codec's `parse_` returns that
-/// type's Rust type.
-fn codec_for(fix_type: &str) -> Option<&'static str> {
-    match fix_type {
-        "BOOLEAN" => Some("fix_bool"),
-        "PRICE" | "AMT" | "QTY" | "PRICEOFFSET" => Some("fix_decimal"),
-        "UTCTIMESTAMP" => Some("fix_utc_timestamp"),
-        "UTCDATE" | "LOCALMKTDATE" => Some("fix_date"),
-        "UTCTIMEONLY" => Some("fix_time_only"),
-        _ => None,
     }
 }
 

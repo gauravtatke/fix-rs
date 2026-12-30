@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstID` (tag 162, required).
     pub fn set_settl_inst_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_ID, v);
     }
 
     /// `SettlInstID` (tag 162, required).
@@ -96,7 +95,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstTransType` (tag 163, required).
     pub fn set_settl_inst_trans_type(&mut self, v: fields::SettlInstTransType) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_TRANS_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_TRANS_TYPE, v.to_fix());
     }
 
     /// `SettlInstTransType` (tag 163, required). `Err(InvalidFormat)` if the value isn't one
@@ -118,7 +117,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstRefID` (tag 214, required).
     pub fn set_settl_inst_ref_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_REF_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_REF_ID, v);
     }
 
     /// `SettlInstRefID` (tag 214, required).
@@ -136,7 +135,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstMode` (tag 160, required).
     pub fn set_settl_inst_mode(&mut self, v: fields::SettlInstMode) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_MODE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_MODE, v.to_fix());
     }
 
     /// `SettlInstMode` (tag 160, required). `Err(InvalidFormat)` if the value isn't one
@@ -158,7 +157,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstSource` (tag 165, required).
     pub fn set_settl_inst_source(&mut self, v: fields::SettlInstSource) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_SOURCE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_SOURCE, v.to_fix());
     }
 
     /// `SettlInstSource` (tag 165, required). `Err(InvalidFormat)` if the value isn't one
@@ -180,7 +179,7 @@ impl SettlementInstructions {
 
     /// Set `AllocAccount` (tag 79, required).
     pub fn set_alloc_account(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ALLOC_ACCOUNT, v.to_string());
+        self.msg.body_mut().set_field(tags::ALLOC_ACCOUNT, v);
     }
 
     /// `AllocAccount` (tag 79, required).
@@ -198,7 +197,7 @@ impl SettlementInstructions {
 
     /// Set `IndividualAllocID` (tag 467, optional).
     pub fn set_individual_alloc_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::INDIVIDUAL_ALLOC_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::INDIVIDUAL_ALLOC_ID, v);
     }
 
     /// `IndividualAllocID` (tag 467, optional).
@@ -216,7 +215,7 @@ impl SettlementInstructions {
 
     /// Set `ClOrdID` (tag 11, optional).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_ID, v);
     }
 
     /// `ClOrdID` (tag 11, optional).
@@ -232,16 +231,14 @@ impl SettlementInstructions {
 
     // --- TradeDate (tag 75, LOCALMKTDATE, optional) ---
 
-    /// Set `TradeDate` (tag 75, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `TradeDate` (tag 75, optional).
     pub fn set_trade_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::TRADE_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::TRADE_DATE, v);
     }
 
-    /// `TradeDate` (tag 75, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `TradeDate` (tag 75, optional).
     pub fn trade_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRADE_DATE)?;
-        convert::parse_fix_date(&raw, tags::TRADE_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::TRADE_DATE)
     }
 
     /// Whether `TradeDate` (tag 75) is set. Presence only: a set but malformed
@@ -254,7 +251,7 @@ impl SettlementInstructions {
 
     /// Set `AllocID` (tag 70, optional).
     pub fn set_alloc_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ALLOC_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ALLOC_ID, v);
     }
 
     /// `AllocID` (tag 70, optional).
@@ -272,7 +269,7 @@ impl SettlementInstructions {
 
     /// Set `LastMkt` (tag 30, optional).
     pub fn set_last_mkt(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LAST_MKT, v.to_string());
+        self.msg.body_mut().set_field(tags::LAST_MKT, v);
     }
 
     /// `LastMkt` (tag 30, optional).
@@ -290,7 +287,7 @@ impl SettlementInstructions {
 
     /// Set `TradingSessionID` (tag 336, optional).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// `TradingSessionID` (tag 336, optional).
@@ -308,7 +305,7 @@ impl SettlementInstructions {
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
     /// `TradingSessionSubID` (tag 625, optional).
@@ -326,7 +323,7 @@ impl SettlementInstructions {
 
     /// Set `Side` (tag 54, optional).
     pub fn set_side(&mut self, v: fields::Side) {
-        self.msg.body_mut().set_field(tags::SIDE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SIDE, v.to_fix());
     }
 
     /// `Side` (tag 54, optional). `Err(InvalidFormat)` if the value isn't one
@@ -346,7 +343,7 @@ impl SettlementInstructions {
 
     /// Set `SecurityType` (tag 167, optional).
     pub fn set_security_type(&mut self, v: fields::SecurityType) {
-        self.msg.body_mut().set_field(tags::SECURITY_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_TYPE, v.to_fix());
     }
 
     /// `SecurityType` (tag 167, optional). `Err(InvalidFormat)` if the value isn't one
@@ -366,16 +363,14 @@ impl SettlementInstructions {
 
     // --- EffectiveTime (tag 168, UTCTIMESTAMP, optional) ---
 
-    /// Set `EffectiveTime` (tag 168, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `EffectiveTime` (tag 168, optional).
     pub fn set_effective_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::EFFECTIVE_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::EFFECTIVE_TIME, v);
     }
 
-    /// `EffectiveTime` (tag 168, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `EffectiveTime` (tag 168, optional).
     pub fn effective_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::EFFECTIVE_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::EFFECTIVE_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::EFFECTIVE_TIME)
     }
 
     /// Whether `EffectiveTime` (tag 168) is set. Presence only: a set but malformed
@@ -386,16 +381,14 @@ impl SettlementInstructions {
 
     // --- TransactTime (tag 60, UTCTIMESTAMP, required) ---
 
-    /// Set `TransactTime` (tag 60, required); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, required).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRANSACT_TIME, v);
     }
 
-    /// `TransactTime` (tag 60, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, required).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -408,7 +401,7 @@ impl SettlementInstructions {
 
     /// Set `StandInstDbType` (tag 169, optional).
     pub fn set_stand_inst_db_type(&mut self, v: fields::StandInstDbType) {
-        self.msg.body_mut().set_field(tags::STAND_INST_DB_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::STAND_INST_DB_TYPE, v.to_fix());
     }
 
     /// `StandInstDbType` (tag 169, optional). `Err(InvalidFormat)` if the value isn't one
@@ -430,7 +423,7 @@ impl SettlementInstructions {
 
     /// Set `StandInstDbName` (tag 170, optional).
     pub fn set_stand_inst_db_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::STAND_INST_DB_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::STAND_INST_DB_NAME, v);
     }
 
     /// `StandInstDbName` (tag 170, optional).
@@ -448,7 +441,7 @@ impl SettlementInstructions {
 
     /// Set `StandInstDbID` (tag 171, optional).
     pub fn set_stand_inst_db_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::STAND_INST_DB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::STAND_INST_DB_ID, v);
     }
 
     /// `StandInstDbID` (tag 171, optional).
@@ -466,7 +459,7 @@ impl SettlementInstructions {
 
     /// Set `SettlDeliveryType` (tag 172, optional).
     pub fn set_settl_delivery_type(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::SETTL_DELIVERY_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_DELIVERY_TYPE, v);
     }
 
     /// `SettlDeliveryType` (tag 172, optional).
@@ -484,7 +477,7 @@ impl SettlementInstructions {
 
     /// Set `SettlDepositoryCode` (tag 173, optional).
     pub fn set_settl_depository_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SETTL_DEPOSITORY_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_DEPOSITORY_CODE, v);
     }
 
     /// `SettlDepositoryCode` (tag 173, optional).
@@ -502,7 +495,7 @@ impl SettlementInstructions {
 
     /// Set `SettlBrkrCode` (tag 174, optional).
     pub fn set_settl_brkr_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SETTL_BRKR_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_BRKR_CODE, v);
     }
 
     /// `SettlBrkrCode` (tag 174, optional).
@@ -520,7 +513,7 @@ impl SettlementInstructions {
 
     /// Set `SettlInstCode` (tag 175, optional).
     pub fn set_settl_inst_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SETTL_INST_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::SETTL_INST_CODE, v);
     }
 
     /// `SettlInstCode` (tag 175, optional).
@@ -538,7 +531,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentName` (tag 176, optional).
     pub fn set_security_settl_agent_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_NAME, v);
     }
 
     /// `SecuritySettlAgentName` (tag 176, optional).
@@ -556,7 +549,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentCode` (tag 177, optional).
     pub fn set_security_settl_agent_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CODE, v);
     }
 
     /// `SecuritySettlAgentCode` (tag 177, optional).
@@ -574,7 +567,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentAcctNum` (tag 178, optional).
     pub fn set_security_settl_agent_acct_num(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_ACCT_NUM, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_ACCT_NUM, v);
     }
 
     /// `SecuritySettlAgentAcctNum` (tag 178, optional).
@@ -592,7 +585,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentAcctName` (tag 179, optional).
     pub fn set_security_settl_agent_acct_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_ACCT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_ACCT_NAME, v);
     }
 
     /// `SecuritySettlAgentAcctName` (tag 179, optional).
@@ -610,7 +603,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentContactName` (tag 180, optional).
     pub fn set_security_settl_agent_contact_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CONTACT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CONTACT_NAME, v);
     }
 
     /// `SecuritySettlAgentContactName` (tag 180, optional).
@@ -628,7 +621,7 @@ impl SettlementInstructions {
 
     /// Set `SecuritySettlAgentContactPhone` (tag 181, optional).
     pub fn set_security_settl_agent_contact_phone(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CONTACT_PHONE, v.to_string());
+        self.msg.body_mut().set_field(tags::SECURITY_SETTL_AGENT_CONTACT_PHONE, v);
     }
 
     /// `SecuritySettlAgentContactPhone` (tag 181, optional).
@@ -646,7 +639,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentName` (tag 182, optional).
     pub fn set_cash_settl_agent_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_NAME, v);
     }
 
     /// `CashSettlAgentName` (tag 182, optional).
@@ -664,7 +657,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentCode` (tag 183, optional).
     pub fn set_cash_settl_agent_code(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CODE, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CODE, v);
     }
 
     /// `CashSettlAgentCode` (tag 183, optional).
@@ -682,7 +675,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentAcctNum` (tag 184, optional).
     pub fn set_cash_settl_agent_acct_num(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_ACCT_NUM, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_ACCT_NUM, v);
     }
 
     /// `CashSettlAgentAcctNum` (tag 184, optional).
@@ -700,7 +693,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentAcctName` (tag 185, optional).
     pub fn set_cash_settl_agent_acct_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_ACCT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_ACCT_NAME, v);
     }
 
     /// `CashSettlAgentAcctName` (tag 185, optional).
@@ -718,7 +711,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentContactName` (tag 186, optional).
     pub fn set_cash_settl_agent_contact_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CONTACT_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CONTACT_NAME, v);
     }
 
     /// `CashSettlAgentContactName` (tag 186, optional).
@@ -736,7 +729,7 @@ impl SettlementInstructions {
 
     /// Set `CashSettlAgentContactPhone` (tag 187, optional).
     pub fn set_cash_settl_agent_contact_phone(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CONTACT_PHONE, v.to_string());
+        self.msg.body_mut().set_field(tags::CASH_SETTL_AGENT_CONTACT_PHONE, v);
     }
 
     /// `CashSettlAgentContactPhone` (tag 187, optional).
@@ -754,7 +747,7 @@ impl SettlementInstructions {
 
     /// Set `PaymentMethod` (tag 492, optional).
     pub fn set_payment_method(&mut self, v: i32) {
-        self.msg.body_mut().set_field(tags::PAYMENT_METHOD, v.to_string());
+        self.msg.body_mut().set_field(tags::PAYMENT_METHOD, v);
     }
 
     /// `PaymentMethod` (tag 492, optional).
@@ -772,7 +765,7 @@ impl SettlementInstructions {
 
     /// Set `PaymentRef` (tag 476, optional).
     pub fn set_payment_ref(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::PAYMENT_REF, v.to_string());
+        self.msg.body_mut().set_field(tags::PAYMENT_REF, v);
     }
 
     /// `PaymentRef` (tag 476, optional).
@@ -790,7 +783,7 @@ impl SettlementInstructions {
 
     /// Set `CardHolderName` (tag 488, optional).
     pub fn set_card_holder_name(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CARD_HOLDER_NAME, v.to_string());
+        self.msg.body_mut().set_field(tags::CARD_HOLDER_NAME, v);
     }
 
     /// `CardHolderName` (tag 488, optional).
@@ -808,7 +801,7 @@ impl SettlementInstructions {
 
     /// Set `CardNumber` (tag 489, optional).
     pub fn set_card_number(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CARD_NUMBER, v.to_string());
+        self.msg.body_mut().set_field(tags::CARD_NUMBER, v);
     }
 
     /// `CardNumber` (tag 489, optional).
@@ -824,16 +817,14 @@ impl SettlementInstructions {
 
     // --- CardStartDate (tag 503, LOCALMKTDATE, optional) ---
 
-    /// Set `CardStartDate` (tag 503, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `CardStartDate` (tag 503, optional).
     pub fn set_card_start_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::CARD_START_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::CARD_START_DATE, v);
     }
 
-    /// `CardStartDate` (tag 503, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `CardStartDate` (tag 503, optional).
     pub fn card_start_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::CARD_START_DATE)?;
-        convert::parse_fix_date(&raw, tags::CARD_START_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::CARD_START_DATE)
     }
 
     /// Whether `CardStartDate` (tag 503) is set. Presence only: a set but malformed
@@ -844,16 +835,14 @@ impl SettlementInstructions {
 
     // --- CardExpDate (tag 490, LOCALMKTDATE, optional) ---
 
-    /// Set `CardExpDate` (tag 490, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `CardExpDate` (tag 490, optional).
     pub fn set_card_exp_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::CARD_EXP_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::CARD_EXP_DATE, v);
     }
 
-    /// `CardExpDate` (tag 490, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `CardExpDate` (tag 490, optional).
     pub fn card_exp_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::CARD_EXP_DATE)?;
-        convert::parse_fix_date(&raw, tags::CARD_EXP_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::CARD_EXP_DATE)
     }
 
     /// Whether `CardExpDate` (tag 490) is set. Presence only: a set but malformed
@@ -866,7 +855,7 @@ impl SettlementInstructions {
 
     /// Set `CardIssNo` (tag 491, optional).
     pub fn set_card_iss_no(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CARD_ISS_NO, v.to_string());
+        self.msg.body_mut().set_field(tags::CARD_ISS_NO, v);
     }
 
     /// `CardIssNo` (tag 491, optional).
@@ -882,16 +871,14 @@ impl SettlementInstructions {
 
     // --- PaymentDate (tag 504, LOCALMKTDATE, optional) ---
 
-    /// Set `PaymentDate` (tag 504, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `PaymentDate` (tag 504, optional).
     pub fn set_payment_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::PAYMENT_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::PAYMENT_DATE, v);
     }
 
-    /// `PaymentDate` (tag 504, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `PaymentDate` (tag 504, optional).
     pub fn payment_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::PAYMENT_DATE)?;
-        convert::parse_fix_date(&raw, tags::PAYMENT_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::PAYMENT_DATE)
     }
 
     /// Whether `PaymentDate` (tag 504) is set. Presence only: a set but malformed
@@ -904,7 +891,7 @@ impl SettlementInstructions {
 
     /// Set `PaymentRemitterID` (tag 505, optional).
     pub fn set_payment_remitter_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::PAYMENT_REMITTER_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::PAYMENT_REMITTER_ID, v);
     }
 
     /// `PaymentRemitterID` (tag 505, optional).
@@ -1054,22 +1041,22 @@ impl NoPartyIdsEntryMut<'_> {
 
     /// Set `PartyID` (tag 448, optional).
     pub fn set_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_ID, v);
     }
 
     /// Set `PartyIDSource` (tag 447, optional).
     pub fn set_party_id_source(&mut self, v: fields::PartyIdSource) {
-        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `PartyRole` (tag 452, optional).
     pub fn set_party_role(&mut self, v: fields::PartyRole) {
-        self.inner.set_field(tags::PARTY_ROLE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ROLE, v.to_fix());
     }
 
     /// Set `PartySubID` (tag 523, optional).
     pub fn set_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_SUB_ID, v);
     }
 }
 

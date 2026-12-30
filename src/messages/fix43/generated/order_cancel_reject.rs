@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl OrderCancelReject {
 
     /// Set `OrderID` (tag 37, required).
     pub fn set_order_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ORDER_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ORDER_ID, v);
     }
 
     /// `OrderID` (tag 37, required).
@@ -96,7 +95,7 @@ impl OrderCancelReject {
 
     /// Set `SecondaryOrderID` (tag 198, optional).
     pub fn set_secondary_order_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECONDARY_ORDER_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECONDARY_ORDER_ID, v);
     }
 
     /// `SecondaryOrderID` (tag 198, optional).
@@ -114,7 +113,7 @@ impl OrderCancelReject {
 
     /// Set `SecondaryClOrdID` (tag 526, optional).
     pub fn set_secondary_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::SECONDARY_CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::SECONDARY_CL_ORD_ID, v);
     }
 
     /// `SecondaryClOrdID` (tag 526, optional).
@@ -132,7 +131,7 @@ impl OrderCancelReject {
 
     /// Set `ClOrdID` (tag 11, required).
     pub fn set_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_ID, v);
     }
 
     /// `ClOrdID` (tag 11, required).
@@ -150,7 +149,7 @@ impl OrderCancelReject {
 
     /// Set `ClOrdLinkID` (tag 583, optional).
     pub fn set_cl_ord_link_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::CL_ORD_LINK_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::CL_ORD_LINK_ID, v);
     }
 
     /// `ClOrdLinkID` (tag 583, optional).
@@ -168,7 +167,7 @@ impl OrderCancelReject {
 
     /// Set `OrigClOrdID` (tag 41, required).
     pub fn set_orig_cl_ord_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ORIG_CL_ORD_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ORIG_CL_ORD_ID, v);
     }
 
     /// `OrigClOrdID` (tag 41, required).
@@ -186,7 +185,7 @@ impl OrderCancelReject {
 
     /// Set `OrdStatus` (tag 39, required).
     pub fn set_ord_status(&mut self, v: fields::OrdStatus) {
-        self.msg.body_mut().set_field(tags::ORD_STATUS, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ORD_STATUS, v.to_fix());
     }
 
     /// `OrdStatus` (tag 39, required). `Err(InvalidFormat)` if the value isn't one
@@ -206,16 +205,14 @@ impl OrderCancelReject {
 
     // --- WorkingIndicator (tag 636, BOOLEAN, optional) ---
 
-    /// Set `WorkingIndicator` (tag 636, optional); written in FIX `BOOLEAN` format.
+    /// Set `WorkingIndicator` (tag 636, optional).
     pub fn set_working_indicator(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::WORKING_INDICATOR, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::WORKING_INDICATOR, v);
     }
 
-    /// `WorkingIndicator` (tag 636, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `WorkingIndicator` (tag 636, optional).
     pub fn working_indicator(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::WORKING_INDICATOR)?;
-        convert::parse_fix_bool(&raw, tags::WORKING_INDICATOR)
+        self.msg.body().get_field::<bool>(tags::WORKING_INDICATOR)
     }
 
     /// Whether `WorkingIndicator` (tag 636) is set. Presence only: a set but malformed
@@ -226,18 +223,14 @@ impl OrderCancelReject {
 
     // --- OrigOrdModTime (tag 586, UTCTIMESTAMP, optional) ---
 
-    /// Set `OrigOrdModTime` (tag 586, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `OrigOrdModTime` (tag 586, optional).
     pub fn set_orig_ord_mod_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::ORIG_ORD_MOD_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::ORIG_ORD_MOD_TIME, v);
     }
 
-    /// `OrigOrdModTime` (tag 586, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `OrigOrdModTime` (tag 586, optional).
     pub fn orig_ord_mod_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::ORIG_ORD_MOD_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::ORIG_ORD_MOD_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::ORIG_ORD_MOD_TIME)
     }
 
     /// Whether `OrigOrdModTime` (tag 586) is set. Presence only: a set but malformed
@@ -250,7 +243,7 @@ impl OrderCancelReject {
 
     /// Set `ListID` (tag 66, optional).
     pub fn set_list_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::LIST_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::LIST_ID, v);
     }
 
     /// `ListID` (tag 66, optional).
@@ -268,7 +261,7 @@ impl OrderCancelReject {
 
     /// Set `Account` (tag 1, optional).
     pub fn set_account(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ACCOUNT, v.to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT, v);
     }
 
     /// `Account` (tag 1, optional).
@@ -286,7 +279,7 @@ impl OrderCancelReject {
 
     /// Set `AccountType` (tag 581, optional).
     pub fn set_account_type(&mut self, v: fields::AccountType) {
-        self.msg.body_mut().set_field(tags::ACCOUNT_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ACCOUNT_TYPE, v.to_fix());
     }
 
     /// `AccountType` (tag 581, optional). `Err(InvalidFormat)` if the value isn't one
@@ -306,16 +299,14 @@ impl OrderCancelReject {
 
     // --- TradeOriginationDate (tag 229, UTCDATE, optional) ---
 
-    /// Set `TradeOriginationDate` (tag 229, optional); written in FIX `UTCDATE` format.
+    /// Set `TradeOriginationDate` (tag 229, optional).
     pub fn set_trade_origination_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::TRADE_ORIGINATION_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::TRADE_ORIGINATION_DATE, v);
     }
 
-    /// `TradeOriginationDate` (tag 229, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `TradeOriginationDate` (tag 229, optional).
     pub fn trade_origination_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRADE_ORIGINATION_DATE)?;
-        convert::parse_fix_date(&raw, tags::TRADE_ORIGINATION_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::TRADE_ORIGINATION_DATE)
     }
 
     /// Whether `TradeOriginationDate` (tag 229) is set. Presence only: a set but malformed
@@ -326,16 +317,14 @@ impl OrderCancelReject {
 
     // --- TransactTime (tag 60, UTCTIMESTAMP, optional) ---
 
-    /// Set `TransactTime` (tag 60, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, optional).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRANSACT_TIME, v);
     }
 
-    /// `TransactTime` (tag 60, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, optional).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -348,7 +337,7 @@ impl OrderCancelReject {
 
     /// Set `CxlRejResponseTo` (tag 434, required).
     pub fn set_cxl_rej_response_to(&mut self, v: fields::CxlRejResponseTo) {
-        self.msg.body_mut().set_field(tags::CXL_REJ_RESPONSE_TO, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::CXL_REJ_RESPONSE_TO, v.to_fix());
     }
 
     /// `CxlRejResponseTo` (tag 434, required). `Err(InvalidFormat)` if the value isn't one
@@ -370,7 +359,7 @@ impl OrderCancelReject {
 
     /// Set `CxlRejReason` (tag 102, optional).
     pub fn set_cxl_rej_reason(&mut self, v: fields::CxlRejReason) {
-        self.msg.body_mut().set_field(tags::CXL_REJ_REASON, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::CXL_REJ_REASON, v.to_fix());
     }
 
     /// `CxlRejReason` (tag 102, optional). `Err(InvalidFormat)` if the value isn't one
@@ -392,7 +381,7 @@ impl OrderCancelReject {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -410,7 +399,7 @@ impl OrderCancelReject {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -428,7 +417,7 @@ impl OrderCancelReject {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).

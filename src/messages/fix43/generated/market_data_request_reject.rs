@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl MarketDataRequestReject {
 
     /// Set `MDReqID` (tag 262, required).
     pub fn set_md_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::MD_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::MD_REQ_ID, v);
     }
 
     /// `MDReqID` (tag 262, required).
@@ -96,7 +95,7 @@ impl MarketDataRequestReject {
 
     /// Set `MDReqRejReason` (tag 281, optional).
     pub fn set_md_req_rej_reason(&mut self, v: fields::MdReqRejReason) {
-        self.msg.body_mut().set_field(tags::MD_REQ_REJ_REASON, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::MD_REQ_REJ_REASON, v.to_fix());
     }
 
     /// `MDReqRejReason` (tag 281, optional). `Err(InvalidFormat)` if the value isn't one
@@ -118,7 +117,7 @@ impl MarketDataRequestReject {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -136,7 +135,7 @@ impl MarketDataRequestReject {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -154,7 +153,7 @@ impl MarketDataRequestReject {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).

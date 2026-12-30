@@ -13,13 +13,12 @@
 //! data dictionary; `cargo test -p codegen` fails if this file drifts from the generator's output.
 
 {# One fixed import block for every message. Modules for functions and consts (`tags::X`,
-   `convert::f`, `fields::Enum`) so every use site says where a name comes from; types used in
+   `fields::Enum`) so every use site says where a name comes from; types used in
    every facade (`Message`, `FieldError`) by name. #}
 // Every generated message imports the same set; not every message uses all of it.
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the

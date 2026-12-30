@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl BusinessMessageReject {
 
     /// Set `RefSeqNum` (tag 45, optional).
     pub fn set_ref_seq_num(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::REF_SEQ_NUM, v.to_string());
+        self.msg.body_mut().set_field(tags::REF_SEQ_NUM, v);
     }
 
     /// `RefSeqNum` (tag 45, optional).
@@ -96,7 +95,7 @@ impl BusinessMessageReject {
 
     /// Set `RefMsgType` (tag 372, required).
     pub fn set_ref_msg_type(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::REF_MSG_TYPE, v.to_string());
+        self.msg.body_mut().set_field(tags::REF_MSG_TYPE, v);
     }
 
     /// `RefMsgType` (tag 372, required).
@@ -114,7 +113,7 @@ impl BusinessMessageReject {
 
     /// Set `BusinessRejectRefID` (tag 379, optional).
     pub fn set_business_reject_ref_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::BUSINESS_REJECT_REF_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::BUSINESS_REJECT_REF_ID, v);
     }
 
     /// `BusinessRejectRefID` (tag 379, optional).
@@ -132,7 +131,7 @@ impl BusinessMessageReject {
 
     /// Set `BusinessRejectReason` (tag 380, required).
     pub fn set_business_reject_reason(&mut self, v: fields::BusinessRejectReason) {
-        self.msg.body_mut().set_field(tags::BUSINESS_REJECT_REASON, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::BUSINESS_REJECT_REASON, v.to_fix());
     }
 
     /// `BusinessRejectReason` (tag 380, required). `Err(InvalidFormat)` if the value isn't one
@@ -154,7 +153,7 @@ impl BusinessMessageReject {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -172,7 +171,7 @@ impl BusinessMessageReject {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -190,7 +189,7 @@ impl BusinessMessageReject {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).

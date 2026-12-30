@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl AllocationACK {
 
     /// Set `AllocID` (tag 70, required).
     pub fn set_alloc_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ALLOC_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::ALLOC_ID, v);
     }
 
     /// `AllocID` (tag 70, required).
@@ -94,16 +93,14 @@ impl AllocationACK {
 
     // --- TradeDate (tag 75, LOCALMKTDATE, required) ---
 
-    /// Set `TradeDate` (tag 75, required); written in FIX `LOCALMKTDATE` format.
+    /// Set `TradeDate` (tag 75, required).
     pub fn set_trade_date(&mut self, v: NaiveDate) {
-        self.msg.body_mut().set_field(tags::TRADE_DATE, convert::format_fix_date(v));
+        self.msg.body_mut().set_field(tags::TRADE_DATE, v);
     }
 
-    /// `TradeDate` (tag 75, required). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `TradeDate` (tag 75, required).
     pub fn trade_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRADE_DATE)?;
-        convert::parse_fix_date(&raw, tags::TRADE_DATE)
+        self.msg.body().get_field::<NaiveDate>(tags::TRADE_DATE)
     }
 
     /// Whether `TradeDate` (tag 75) is set. Presence only: a set but malformed
@@ -114,16 +111,14 @@ impl AllocationACK {
 
     // --- TransactTime (tag 60, UTCTIMESTAMP, optional) ---
 
-    /// Set `TransactTime` (tag 60, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, optional).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.msg.body_mut().set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRANSACT_TIME, v);
     }
 
-    /// `TransactTime` (tag 60, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, optional).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -136,7 +131,7 @@ impl AllocationACK {
 
     /// Set `AllocStatus` (tag 87, required).
     pub fn set_alloc_status(&mut self, v: fields::AllocStatus) {
-        self.msg.body_mut().set_field(tags::ALLOC_STATUS, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ALLOC_STATUS, v.to_fix());
     }
 
     /// `AllocStatus` (tag 87, required). `Err(InvalidFormat)` if the value isn't one
@@ -158,7 +153,7 @@ impl AllocationACK {
 
     /// Set `AllocRejCode` (tag 88, optional).
     pub fn set_alloc_rej_code(&mut self, v: fields::AllocRejCode) {
-        self.msg.body_mut().set_field(tags::ALLOC_REJ_CODE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::ALLOC_REJ_CODE, v.to_fix());
     }
 
     /// `AllocRejCode` (tag 88, optional). `Err(InvalidFormat)` if the value isn't one
@@ -180,7 +175,7 @@ impl AllocationACK {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -198,7 +193,7 @@ impl AllocationACK {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -216,7 +211,7 @@ impl AllocationACK {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
@@ -232,16 +227,14 @@ impl AllocationACK {
 
     // --- LegalConfirm (tag 650, BOOLEAN, optional) ---
 
-    /// Set `LegalConfirm` (tag 650, optional); written in FIX `BOOLEAN` format.
+    /// Set `LegalConfirm` (tag 650, optional).
     pub fn set_legal_confirm(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::LEGAL_CONFIRM, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::LEGAL_CONFIRM, v);
     }
 
-    /// `LegalConfirm` (tag 650, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `LegalConfirm` (tag 650, optional).
     pub fn legal_confirm(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::LEGAL_CONFIRM)?;
-        convert::parse_fix_bool(&raw, tags::LEGAL_CONFIRM)
+        self.msg.body().get_field::<bool>(tags::LEGAL_CONFIRM)
     }
 
     /// Whether `LegalConfirm` (tag 650) is set. Presence only: a set but malformed
@@ -386,22 +379,22 @@ impl NoPartyIdsEntryMut<'_> {
 
     /// Set `PartyID` (tag 448, optional).
     pub fn set_party_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_ID, v);
     }
 
     /// Set `PartyIDSource` (tag 447, optional).
     pub fn set_party_id_source(&mut self, v: fields::PartyIdSource) {
-        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `PartyRole` (tag 452, optional).
     pub fn set_party_role(&mut self, v: fields::PartyRole) {
-        self.inner.set_field(tags::PARTY_ROLE, v.to_fix().to_string());
+        self.inner.set_field(tags::PARTY_ROLE, v.to_fix());
     }
 
     /// Set `PartySubID` (tag 523, optional).
     pub fn set_party_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::PARTY_SUB_ID, v.to_string());
+        self.inner.set_field(tags::PARTY_SUB_ID, v);
     }
 }
 

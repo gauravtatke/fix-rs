@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl TestRequest {
 
     /// Set `TestReqID` (tag 112, required).
     pub fn set_test_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEST_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TEST_REQ_ID, v);
     }
 
     /// `TestReqID` (tag 112, required).

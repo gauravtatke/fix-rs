@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -76,16 +75,14 @@ impl SequenceReset {
 
     // --- GapFillFlag (tag 123, BOOLEAN, optional) ---
 
-    /// Set `GapFillFlag` (tag 123, optional); written in FIX `BOOLEAN` format.
+    /// Set `GapFillFlag` (tag 123, optional).
     pub fn set_gap_fill_flag(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::GAP_FILL_FLAG, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::GAP_FILL_FLAG, v);
     }
 
-    /// `GapFillFlag` (tag 123, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `GapFillFlag` (tag 123, optional).
     pub fn gap_fill_flag(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::GAP_FILL_FLAG)?;
-        convert::parse_fix_bool(&raw, tags::GAP_FILL_FLAG)
+        self.msg.body().get_field::<bool>(tags::GAP_FILL_FLAG)
     }
 
     /// Whether `GapFillFlag` (tag 123) is set. Presence only: a set but malformed
@@ -98,7 +95,7 @@ impl SequenceReset {
 
     /// Set `NewSeqNo` (tag 36, required).
     pub fn set_new_seq_no(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::NEW_SEQ_NO, v.to_string());
+        self.msg.body_mut().set_field(tags::NEW_SEQ_NO, v);
     }
 
     /// `NewSeqNo` (tag 36, required).

@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl ResendRequest {
 
     /// Set `BeginSeqNo` (tag 7, required).
     pub fn set_begin_seq_no(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::BEGIN_SEQ_NO, v.to_string());
+        self.msg.body_mut().set_field(tags::BEGIN_SEQ_NO, v);
     }
 
     /// `BeginSeqNo` (tag 7, required).
@@ -96,7 +95,7 @@ impl ResendRequest {
 
     /// Set `EndSeqNo` (tag 16, required).
     pub fn set_end_seq_no(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::END_SEQ_NO, v.to_string());
+        self.msg.body_mut().set_field(tags::END_SEQ_NO, v);
     }
 
     /// `EndSeqNo` (tag 16, required).

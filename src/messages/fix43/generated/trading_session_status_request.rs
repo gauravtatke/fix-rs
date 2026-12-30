@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `TradSesReqID` (tag 335, required).
     pub fn set_trad_ses_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_REQ_ID, v);
     }
 
     /// `TradSesReqID` (tag 335, required).
@@ -96,7 +95,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `TradingSessionID` (tag 336, optional).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// `TradingSessionID` (tag 336, optional).
@@ -114,7 +113,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
     /// `TradingSessionSubID` (tag 625, optional).
@@ -132,7 +131,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `TradSesMethod` (tag 338, optional).
     pub fn set_trad_ses_method(&mut self, v: fields::TradSesMethod) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_METHOD, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_METHOD, v.to_fix());
     }
 
     /// `TradSesMethod` (tag 338, optional). `Err(InvalidFormat)` if the value isn't one
@@ -154,7 +153,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `TradSesMode` (tag 339, optional).
     pub fn set_trad_ses_mode(&mut self, v: fields::TradSesMode) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_MODE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_MODE, v.to_fix());
     }
 
     /// `TradSesMode` (tag 339, optional). `Err(InvalidFormat)` if the value isn't one
@@ -176,7 +175,7 @@ impl TradingSessionStatusRequest {
 
     /// Set `SubscriptionRequestType` (tag 263, required).
     pub fn set_subscription_request_type(&mut self, v: fields::SubscriptionRequestType) {
-        self.msg.body_mut().set_field(tags::SUBSCRIPTION_REQUEST_TYPE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::SUBSCRIPTION_REQUEST_TYPE, v.to_fix());
     }
 
     /// `SubscriptionRequestType` (tag 263, required). `Err(InvalidFormat)` if the value isn't one

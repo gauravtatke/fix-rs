@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl QuoteRequest {
 
     /// Set `QuoteReqID` (tag 131, required).
     pub fn set_quote_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::QUOTE_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::QUOTE_REQ_ID, v);
     }
 
     /// `QuoteReqID` (tag 131, required).
@@ -96,7 +95,7 @@ impl QuoteRequest {
 
     /// Set `RFQReqID` (tag 644, optional).
     pub fn set_rfq_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::RFQ_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::RFQ_REQ_ID, v);
     }
 
     /// `RFQReqID` (tag 644, optional).
@@ -114,7 +113,7 @@ impl QuoteRequest {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -132,7 +131,7 @@ impl QuoteRequest {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -150,7 +149,7 @@ impl QuoteRequest {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
@@ -393,11 +392,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::MATURITY_MONTH_YEAR)
     }
 
-    /// `MaturityDate` (tag 541, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `MaturityDate` (tag 541, optional).
     pub fn maturity_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::MATURITY_DATE)?;
-        convert::parse_fix_date(&raw, tags::MATURITY_DATE)
+        self.inner.get_field::<NaiveDate>(tags::MATURITY_DATE)
     }
 
     /// Whether `MaturityDate` (tag 541) is set. Presence only: a set but malformed
@@ -406,11 +403,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::MATURITY_DATE)
     }
 
-    /// `CouponPaymentDate` (tag 224, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `CouponPaymentDate` (tag 224, optional).
     pub fn coupon_payment_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::COUPON_PAYMENT_DATE)?;
-        convert::parse_fix_date(&raw, tags::COUPON_PAYMENT_DATE)
+        self.inner.get_field::<NaiveDate>(tags::COUPON_PAYMENT_DATE)
     }
 
     /// Whether `CouponPaymentDate` (tag 224) is set. Presence only: a set but malformed
@@ -419,11 +414,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::COUPON_PAYMENT_DATE)
     }
 
-    /// `IssueDate` (tag 225, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `IssueDate` (tag 225, optional).
     pub fn issue_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::ISSUE_DATE)?;
-        convert::parse_fix_date(&raw, tags::ISSUE_DATE)
+        self.inner.get_field::<NaiveDate>(tags::ISSUE_DATE)
     }
 
     /// Whether `IssueDate` (tag 225) is set. Presence only: a set but malformed
@@ -535,11 +528,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::LOCALE_OF_ISSUE)
     }
 
-    /// `RedemptionDate` (tag 240, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `RedemptionDate` (tag 240, optional).
     pub fn redemption_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::REDEMPTION_DATE)?;
-        convert::parse_fix_date(&raw, tags::REDEMPTION_DATE)
+        self.inner.get_field::<NaiveDate>(tags::REDEMPTION_DATE)
     }
 
     /// Whether `RedemptionDate` (tag 240) is set. Presence only: a set but malformed
@@ -548,11 +539,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::REDEMPTION_DATE)
     }
 
-    /// `StrikePrice` (tag 202, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `StrikePrice` (tag 202, optional).
     pub fn strike_price(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::STRIKE_PRICE)?;
-        convert::parse_fix_decimal(&raw, tags::STRIKE_PRICE)
+        self.inner.get_field::<Decimal>(tags::STRIKE_PRICE)
     }
 
     /// Whether `StrikePrice` (tag 202) is set. Presence only: a set but malformed
@@ -671,11 +660,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::ENCODED_SECURITY_DESC)
     }
 
-    /// `PrevClosePx` (tag 140, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `PrevClosePx` (tag 140, optional).
     pub fn prev_close_px(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::PREV_CLOSE_PX)?;
-        convert::parse_fix_decimal(&raw, tags::PREV_CLOSE_PX)
+        self.inner.get_field::<Decimal>(tags::PREV_CLOSE_PX)
     }
 
     /// Whether `PrevClosePx` (tag 140) is set. Presence only: a set but malformed
@@ -736,11 +723,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::TRADING_SESSION_SUB_ID)
     }
 
-    /// `TradeOriginationDate` (tag 229, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCDATE`.
+    /// `TradeOriginationDate` (tag 229, optional).
     pub fn trade_origination_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::TRADE_ORIGINATION_DATE)?;
-        convert::parse_fix_date(&raw, tags::TRADE_ORIGINATION_DATE)
+        self.inner.get_field::<NaiveDate>(tags::TRADE_ORIGINATION_DATE)
     }
 
     /// Whether `TradeOriginationDate` (tag 229) is set. Presence only: a set but malformed
@@ -777,11 +762,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::QUANTITY_TYPE)
     }
 
-    /// `OrderQty` (tag 38, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `OrderQty` (tag 38, optional).
     pub fn order_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::ORDER_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::ORDER_QTY)
+        self.inner.get_field::<Decimal>(tags::ORDER_QTY)
     }
 
     /// Whether `OrderQty` (tag 38) is set. Presence only: a set but malformed
@@ -790,11 +773,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::ORDER_QTY)
     }
 
-    /// `CashOrderQty` (tag 152, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `CashOrderQty` (tag 152, optional).
     pub fn cash_order_qty(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::CASH_ORDER_QTY)?;
-        convert::parse_fix_decimal(&raw, tags::CASH_ORDER_QTY)
+        self.inner.get_field::<Decimal>(tags::CASH_ORDER_QTY)
     }
 
     /// Whether `CashOrderQty` (tag 152) is set. Presence only: a set but malformed
@@ -818,11 +799,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::SETTLMNT_TYP)
     }
 
-    /// `FutSettDate` (tag 64, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `FutSettDate` (tag 64, optional).
     pub fn fut_sett_date(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::FUT_SETT_DATE)?;
-        convert::parse_fix_date(&raw, tags::FUT_SETT_DATE)
+        self.inner.get_field::<NaiveDate>(tags::FUT_SETT_DATE)
     }
 
     /// Whether `FutSettDate` (tag 64) is set. Presence only: a set but malformed
@@ -846,11 +825,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::ORD_TYPE)
     }
 
-    /// `FutSettDate2` (tag 193, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `LOCALMKTDATE`.
+    /// `FutSettDate2` (tag 193, optional).
     pub fn fut_sett_date2(&self) -> Result<NaiveDate, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::FUT_SETT_DATE2)?;
-        convert::parse_fix_date(&raw, tags::FUT_SETT_DATE2)
+        self.inner.get_field::<NaiveDate>(tags::FUT_SETT_DATE2)
     }
 
     /// Whether `FutSettDate2` (tag 193) is set. Presence only: a set but malformed
@@ -859,11 +836,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::FUT_SETT_DATE2)
     }
 
-    /// `OrderQty2` (tag 192, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `OrderQty2` (tag 192, optional).
     pub fn order_qty2(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::ORDER_QTY2)?;
-        convert::parse_fix_decimal(&raw, tags::ORDER_QTY2)
+        self.inner.get_field::<Decimal>(tags::ORDER_QTY2)
     }
 
     /// Whether `OrderQty2` (tag 192) is set. Presence only: a set but malformed
@@ -872,11 +847,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::ORDER_QTY2)
     }
 
-    /// `ExpireTime` (tag 126, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `ExpireTime` (tag 126, optional).
     pub fn expire_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::EXPIRE_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::EXPIRE_TIME)
+        self.inner.get_field::<DateTime<Utc>>(tags::EXPIRE_TIME)
     }
 
     /// Whether `ExpireTime` (tag 126) is set. Presence only: a set but malformed
@@ -885,11 +858,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::EXPIRE_TIME)
     }
 
-    /// `TransactTime` (tag 60, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TransactTime` (tag 60, optional).
     pub fn transact_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::TRANSACT_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRANSACT_TIME)
+        self.inner.get_field::<DateTime<Utc>>(tags::TRANSACT_TIME)
     }
 
     /// Whether `TransactTime` (tag 60) is set. Presence only: a set but malformed
@@ -909,11 +880,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::CURRENCY)
     }
 
-    /// `Spread` (tag 218, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICEOFFSET`.
+    /// `Spread` (tag 218, optional).
     pub fn spread(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::SPREAD)?;
-        convert::parse_fix_decimal(&raw, tags::SPREAD)
+        self.inner.get_field::<Decimal>(tags::SPREAD)
     }
 
     /// Whether `Spread` (tag 218) is set. Presence only: a set but malformed
@@ -970,11 +939,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::PRICE_TYPE)
     }
 
-    /// `Price` (tag 44, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `Price` (tag 44, optional).
     pub fn price(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::PRICE)?;
-        convert::parse_fix_decimal(&raw, tags::PRICE)
+        self.inner.get_field::<Decimal>(tags::PRICE)
     }
 
     /// Whether `Price` (tag 44) is set. Presence only: a set but malformed
@@ -983,11 +950,9 @@ impl NoRelatedSymEntry<'_> {
         self.inner.has_field(tags::PRICE)
     }
 
-    /// `Price2` (tag 640, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `PRICE`.
+    /// `Price2` (tag 640, optional).
     pub fn price2(&self) -> Result<Decimal, FieldError> {
-        let raw = self.inner.get_field::<String>(tags::PRICE2)?;
-        convert::parse_fix_decimal(&raw, tags::PRICE2)
+        self.inner.get_field::<Decimal>(tags::PRICE2)
     }
 
     /// Whether `Price2` (tag 640) is set. Presence only: a set but malformed
@@ -1049,297 +1014,297 @@ impl NoRelatedSymEntryMut<'_> {
 
     /// Set `Symbol` (tag 55, required).
     pub fn set_symbol(&mut self, v: &str) {
-        self.inner.set_field(tags::SYMBOL, v.to_string());
+        self.inner.set_field(tags::SYMBOL, v);
     }
 
     /// Set `SymbolSfx` (tag 65, optional).
     pub fn set_symbol_sfx(&mut self, v: &str) {
-        self.inner.set_field(tags::SYMBOL_SFX, v.to_string());
+        self.inner.set_field(tags::SYMBOL_SFX, v);
     }
 
     /// Set `SecurityID` (tag 48, optional).
     pub fn set_security_id(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_ID, v.to_string());
+        self.inner.set_field(tags::SECURITY_ID, v);
     }
 
     /// Set `SecurityIDSource` (tag 22, optional).
     pub fn set_security_id_source(&mut self, v: fields::SecurityIdSource) {
-        self.inner.set_field(tags::SECURITY_ID_SOURCE, v.to_fix().to_string());
+        self.inner.set_field(tags::SECURITY_ID_SOURCE, v.to_fix());
     }
 
     /// Set `Product` (tag 460, optional).
     pub fn set_product(&mut self, v: fields::Product) {
-        self.inner.set_field(tags::PRODUCT, v.to_fix().to_string());
+        self.inner.set_field(tags::PRODUCT, v.to_fix());
     }
 
     /// Set `CFICode` (tag 461, optional).
     pub fn set_cfi_code(&mut self, v: &str) {
-        self.inner.set_field(tags::CFI_CODE, v.to_string());
+        self.inner.set_field(tags::CFI_CODE, v);
     }
 
     /// Set `SecurityType` (tag 167, optional).
     pub fn set_security_type(&mut self, v: fields::SecurityType) {
-        self.inner.set_field(tags::SECURITY_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::SECURITY_TYPE, v.to_fix());
     }
 
     /// Set `MaturityMonthYear` (tag 200, optional).
     pub fn set_maturity_month_year(&mut self, v: &str) {
-        self.inner.set_field(tags::MATURITY_MONTH_YEAR, v.to_string());
+        self.inner.set_field(tags::MATURITY_MONTH_YEAR, v);
     }
 
-    /// Set `MaturityDate` (tag 541, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `MaturityDate` (tag 541, optional).
     pub fn set_maturity_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::MATURITY_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::MATURITY_DATE, v);
     }
 
-    /// Set `CouponPaymentDate` (tag 224, optional); written in FIX `UTCDATE` format.
+    /// Set `CouponPaymentDate` (tag 224, optional).
     pub fn set_coupon_payment_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::COUPON_PAYMENT_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::COUPON_PAYMENT_DATE, v);
     }
 
-    /// Set `IssueDate` (tag 225, optional); written in FIX `UTCDATE` format.
+    /// Set `IssueDate` (tag 225, optional).
     pub fn set_issue_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::ISSUE_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::ISSUE_DATE, v);
     }
 
     /// Set `RepoCollateralSecurityType` (tag 239, optional).
     pub fn set_repo_collateral_security_type(&mut self, v: &str) {
-        self.inner.set_field(tags::REPO_COLLATERAL_SECURITY_TYPE, v.to_string());
+        self.inner.set_field(tags::REPO_COLLATERAL_SECURITY_TYPE, v);
     }
 
     /// Set `RepurchaseTerm` (tag 226, optional).
     pub fn set_repurchase_term(&mut self, v: i32) {
-        self.inner.set_field(tags::REPURCHASE_TERM, v.to_string());
+        self.inner.set_field(tags::REPURCHASE_TERM, v);
     }
 
     /// Set `RepurchaseRate` (tag 227, optional).
     pub fn set_repurchase_rate(&mut self, v: f64) {
-        self.inner.set_field(tags::REPURCHASE_RATE, v.to_string());
+        self.inner.set_field(tags::REPURCHASE_RATE, v);
     }
 
     /// Set `Factor` (tag 228, optional).
     pub fn set_factor(&mut self, v: f64) {
-        self.inner.set_field(tags::FACTOR, v.to_string());
+        self.inner.set_field(tags::FACTOR, v);
     }
 
     /// Set `CreditRating` (tag 255, optional).
     pub fn set_credit_rating(&mut self, v: &str) {
-        self.inner.set_field(tags::CREDIT_RATING, v.to_string());
+        self.inner.set_field(tags::CREDIT_RATING, v);
     }
 
     /// Set `InstrRegistry` (tag 543, optional).
     pub fn set_instr_registry(&mut self, v: fields::InstrRegistry) {
-        self.inner.set_field(tags::INSTR_REGISTRY, v.to_fix().to_string());
+        self.inner.set_field(tags::INSTR_REGISTRY, v.to_fix());
     }
 
     /// Set `CountryOfIssue` (tag 470, optional).
     pub fn set_country_of_issue(&mut self, v: &str) {
-        self.inner.set_field(tags::COUNTRY_OF_ISSUE, v.to_string());
+        self.inner.set_field(tags::COUNTRY_OF_ISSUE, v);
     }
 
     /// Set `StateOrProvinceOfIssue` (tag 471, optional).
     pub fn set_state_or_province_of_issue(&mut self, v: &str) {
-        self.inner.set_field(tags::STATE_OR_PROVINCE_OF_ISSUE, v.to_string());
+        self.inner.set_field(tags::STATE_OR_PROVINCE_OF_ISSUE, v);
     }
 
     /// Set `LocaleOfIssue` (tag 472, optional).
     pub fn set_locale_of_issue(&mut self, v: &str) {
-        self.inner.set_field(tags::LOCALE_OF_ISSUE, v.to_string());
+        self.inner.set_field(tags::LOCALE_OF_ISSUE, v);
     }
 
-    /// Set `RedemptionDate` (tag 240, optional); written in FIX `UTCDATE` format.
+    /// Set `RedemptionDate` (tag 240, optional).
     pub fn set_redemption_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::REDEMPTION_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::REDEMPTION_DATE, v);
     }
 
-    /// Set `StrikePrice` (tag 202, optional); written in FIX `PRICE` format.
+    /// Set `StrikePrice` (tag 202, optional).
     pub fn set_strike_price(&mut self, v: Decimal) {
-        self.inner.set_field(tags::STRIKE_PRICE, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::STRIKE_PRICE, v);
     }
 
     /// Set `OptAttribute` (tag 206, optional).
     pub fn set_opt_attribute(&mut self, v: char) {
-        self.inner.set_field(tags::OPT_ATTRIBUTE, v.to_string());
+        self.inner.set_field(tags::OPT_ATTRIBUTE, v);
     }
 
     /// Set `ContractMultiplier` (tag 231, optional).
     pub fn set_contract_multiplier(&mut self, v: f64) {
-        self.inner.set_field(tags::CONTRACT_MULTIPLIER, v.to_string());
+        self.inner.set_field(tags::CONTRACT_MULTIPLIER, v);
     }
 
     /// Set `CouponRate` (tag 223, optional).
     pub fn set_coupon_rate(&mut self, v: f64) {
-        self.inner.set_field(tags::COUPON_RATE, v.to_string());
+        self.inner.set_field(tags::COUPON_RATE, v);
     }
 
     /// Set `SecurityExchange` (tag 207, optional).
     pub fn set_security_exchange(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_EXCHANGE, v.to_string());
+        self.inner.set_field(tags::SECURITY_EXCHANGE, v);
     }
 
     /// Set `Issuer` (tag 106, optional).
     pub fn set_issuer(&mut self, v: &str) {
-        self.inner.set_field(tags::ISSUER, v.to_string());
+        self.inner.set_field(tags::ISSUER, v);
     }
 
     /// Set `EncodedIssuerLen` (tag 348, optional).
     pub fn set_encoded_issuer_len(&mut self, v: u32) {
-        self.inner.set_field(tags::ENCODED_ISSUER_LEN, v.to_string());
+        self.inner.set_field(tags::ENCODED_ISSUER_LEN, v);
     }
 
     /// Set `EncodedIssuer` (tag 349, optional).
     pub fn set_encoded_issuer(&mut self, v: &str) {
-        self.inner.set_field(tags::ENCODED_ISSUER, v.to_string());
+        self.inner.set_field(tags::ENCODED_ISSUER, v);
     }
 
     /// Set `SecurityDesc` (tag 107, optional).
     pub fn set_security_desc(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_DESC, v.to_string());
+        self.inner.set_field(tags::SECURITY_DESC, v);
     }
 
     /// Set `EncodedSecurityDescLen` (tag 350, optional).
     pub fn set_encoded_security_desc_len(&mut self, v: u32) {
-        self.inner.set_field(tags::ENCODED_SECURITY_DESC_LEN, v.to_string());
+        self.inner.set_field(tags::ENCODED_SECURITY_DESC_LEN, v);
     }
 
     /// Set `EncodedSecurityDesc` (tag 351, optional).
     pub fn set_encoded_security_desc(&mut self, v: &str) {
-        self.inner.set_field(tags::ENCODED_SECURITY_DESC, v.to_string());
+        self.inner.set_field(tags::ENCODED_SECURITY_DESC, v);
     }
 
-    /// Set `PrevClosePx` (tag 140, optional); written in FIX `PRICE` format.
+    /// Set `PrevClosePx` (tag 140, optional).
     pub fn set_prev_close_px(&mut self, v: Decimal) {
-        self.inner.set_field(tags::PREV_CLOSE_PX, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::PREV_CLOSE_PX, v);
     }
 
     /// Set `QuoteRequestType` (tag 303, optional).
     pub fn set_quote_request_type(&mut self, v: fields::QuoteRequestType) {
-        self.inner.set_field(tags::QUOTE_REQUEST_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::QUOTE_REQUEST_TYPE, v.to_fix());
     }
 
     /// Set `QuoteType` (tag 537, optional).
     pub fn set_quote_type(&mut self, v: fields::QuoteType) {
-        self.inner.set_field(tags::QUOTE_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::QUOTE_TYPE, v.to_fix());
     }
 
     /// Set `TradingSessionID` (tag 336, optional).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.inner.set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.inner.set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.inner.set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.inner.set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
-    /// Set `TradeOriginationDate` (tag 229, optional); written in FIX `UTCDATE` format.
+    /// Set `TradeOriginationDate` (tag 229, optional).
     pub fn set_trade_origination_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::TRADE_ORIGINATION_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::TRADE_ORIGINATION_DATE, v);
     }
 
     /// Set `Side` (tag 54, optional).
     pub fn set_side(&mut self, v: fields::Side) {
-        self.inner.set_field(tags::SIDE, v.to_fix().to_string());
+        self.inner.set_field(tags::SIDE, v.to_fix());
     }
 
     /// Set `QuantityType` (tag 465, optional).
     pub fn set_quantity_type(&mut self, v: fields::QuantityType) {
-        self.inner.set_field(tags::QUANTITY_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::QUANTITY_TYPE, v.to_fix());
     }
 
-    /// Set `OrderQty` (tag 38, optional); written in FIX `QTY` format.
+    /// Set `OrderQty` (tag 38, optional).
     pub fn set_order_qty(&mut self, v: Decimal) {
-        self.inner.set_field(tags::ORDER_QTY, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::ORDER_QTY, v);
     }
 
-    /// Set `CashOrderQty` (tag 152, optional); written in FIX `QTY` format.
+    /// Set `CashOrderQty` (tag 152, optional).
     pub fn set_cash_order_qty(&mut self, v: Decimal) {
-        self.inner.set_field(tags::CASH_ORDER_QTY, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::CASH_ORDER_QTY, v);
     }
 
     /// Set `SettlmntTyp` (tag 63, optional).
     pub fn set_settlmnt_typ(&mut self, v: fields::SettlmntTyp) {
-        self.inner.set_field(tags::SETTLMNT_TYP, v.to_fix().to_string());
+        self.inner.set_field(tags::SETTLMNT_TYP, v.to_fix());
     }
 
-    /// Set `FutSettDate` (tag 64, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `FutSettDate` (tag 64, optional).
     pub fn set_fut_sett_date(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::FUT_SETT_DATE, convert::format_fix_date(v));
+        self.inner.set_field(tags::FUT_SETT_DATE, v);
     }
 
     /// Set `OrdType` (tag 40, optional).
     pub fn set_ord_type(&mut self, v: fields::OrdType) {
-        self.inner.set_field(tags::ORD_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::ORD_TYPE, v.to_fix());
     }
 
-    /// Set `FutSettDate2` (tag 193, optional); written in FIX `LOCALMKTDATE` format.
+    /// Set `FutSettDate2` (tag 193, optional).
     pub fn set_fut_sett_date2(&mut self, v: NaiveDate) {
-        self.inner.set_field(tags::FUT_SETT_DATE2, convert::format_fix_date(v));
+        self.inner.set_field(tags::FUT_SETT_DATE2, v);
     }
 
-    /// Set `OrderQty2` (tag 192, optional); written in FIX `QTY` format.
+    /// Set `OrderQty2` (tag 192, optional).
     pub fn set_order_qty2(&mut self, v: Decimal) {
-        self.inner.set_field(tags::ORDER_QTY2, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::ORDER_QTY2, v);
     }
 
-    /// Set `ExpireTime` (tag 126, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `ExpireTime` (tag 126, optional).
     pub fn set_expire_time(&mut self, v: DateTime<Utc>) {
-        self.inner.set_field(tags::EXPIRE_TIME, convert::format_fix_utc_timestamp(v));
+        self.inner.set_field(tags::EXPIRE_TIME, v);
     }
 
-    /// Set `TransactTime` (tag 60, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TransactTime` (tag 60, optional).
     pub fn set_transact_time(&mut self, v: DateTime<Utc>) {
-        self.inner.set_field(tags::TRANSACT_TIME, convert::format_fix_utc_timestamp(v));
+        self.inner.set_field(tags::TRANSACT_TIME, v);
     }
 
     /// Set `Currency` (tag 15, optional).
     pub fn set_currency(&mut self, v: &str) {
-        self.inner.set_field(tags::CURRENCY, v.to_string());
+        self.inner.set_field(tags::CURRENCY, v);
     }
 
-    /// Set `Spread` (tag 218, optional); written in FIX `PRICEOFFSET` format.
+    /// Set `Spread` (tag 218, optional).
     pub fn set_spread(&mut self, v: Decimal) {
-        self.inner.set_field(tags::SPREAD, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::SPREAD, v);
     }
 
     /// Set `BenchmarkCurveCurrency` (tag 220, optional).
     pub fn set_benchmark_curve_currency(&mut self, v: &str) {
-        self.inner.set_field(tags::BENCHMARK_CURVE_CURRENCY, v.to_string());
+        self.inner.set_field(tags::BENCHMARK_CURVE_CURRENCY, v);
     }
 
     /// Set `BenchmarkCurveName` (tag 221, optional).
     pub fn set_benchmark_curve_name(&mut self, v: &str) {
-        self.inner.set_field(tags::BENCHMARK_CURVE_NAME, v.to_string());
+        self.inner.set_field(tags::BENCHMARK_CURVE_NAME, v);
     }
 
     /// Set `BenchmarkCurvePoint` (tag 222, optional).
     pub fn set_benchmark_curve_point(&mut self, v: &str) {
-        self.inner.set_field(tags::BENCHMARK_CURVE_POINT, v.to_string());
+        self.inner.set_field(tags::BENCHMARK_CURVE_POINT, v);
     }
 
     /// Set `PriceType` (tag 423, optional).
     pub fn set_price_type(&mut self, v: fields::PriceType) {
-        self.inner.set_field(tags::PRICE_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::PRICE_TYPE, v.to_fix());
     }
 
-    /// Set `Price` (tag 44, optional); written in FIX `PRICE` format.
+    /// Set `Price` (tag 44, optional).
     pub fn set_price(&mut self, v: Decimal) {
-        self.inner.set_field(tags::PRICE, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::PRICE, v);
     }
 
-    /// Set `Price2` (tag 640, optional); written in FIX `PRICE` format.
+    /// Set `Price2` (tag 640, optional).
     pub fn set_price2(&mut self, v: Decimal) {
-        self.inner.set_field(tags::PRICE2, convert::format_fix_decimal(v));
+        self.inner.set_field(tags::PRICE2, v);
     }
 
     /// Set `YieldType` (tag 235, optional).
     pub fn set_yield_type(&mut self, v: fields::YieldType) {
-        self.inner.set_field(tags::YIELD_TYPE, v.to_fix().to_string());
+        self.inner.set_field(tags::YIELD_TYPE, v.to_fix());
     }
 
     /// Set `Yield` (tag 236, optional).
     pub fn set_yield_value(&mut self, v: f64) {
-        self.inner.set_field(tags::YIELD_VALUE, v.to_string());
+        self.inner.set_field(tags::YIELD_VALUE, v);
     }
 
     /// The `NoSecurityAltId` group (count tag `NO_SECURITY_ALT_ID`, optional) for editing, or `None` if
@@ -1519,12 +1484,12 @@ impl NoSecurityAltIdEntryMut<'_> {
 
     /// Set `SecurityAltID` (tag 455, optional).
     pub fn set_security_alt_id(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_ALT_ID, v.to_string());
+        self.inner.set_field(tags::SECURITY_ALT_ID, v);
     }
 
     /// Set `SecurityAltIDSource` (tag 456, optional).
     pub fn set_security_alt_id_source(&mut self, v: &str) {
-        self.inner.set_field(tags::SECURITY_ALT_ID_SOURCE, v.to_string());
+        self.inner.set_field(tags::SECURITY_ALT_ID_SOURCE, v);
     }
 }
 
@@ -1644,12 +1609,12 @@ impl NoStipulationsEntryMut<'_> {
 
     /// Set `StipulationType` (tag 233, optional).
     pub fn set_stipulation_type(&mut self, v: &str) {
-        self.inner.set_field(tags::STIPULATION_TYPE, v.to_string());
+        self.inner.set_field(tags::STIPULATION_TYPE, v);
     }
 
     /// Set `StipulationValue` (tag 234, optional).
     pub fn set_stipulation_value(&mut self, v: &str) {
-        self.inner.set_field(tags::STIPULATION_VALUE, v.to_string());
+        self.inner.set_field(tags::STIPULATION_VALUE, v);
     }
 }
 

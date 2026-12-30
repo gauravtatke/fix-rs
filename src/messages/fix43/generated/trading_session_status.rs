@@ -8,7 +8,6 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::convert;
 use crate::core::message::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
@@ -78,7 +77,7 @@ impl TradingSessionStatus {
 
     /// Set `TradSesReqID` (tag 335, optional).
     pub fn set_trad_ses_req_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_REQ_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_REQ_ID, v);
     }
 
     /// `TradSesReqID` (tag 335, optional).
@@ -96,7 +95,7 @@ impl TradingSessionStatus {
 
     /// Set `TradingSessionID` (tag 336, required).
     pub fn set_trading_session_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_ID, v);
     }
 
     /// `TradingSessionID` (tag 336, required).
@@ -114,7 +113,7 @@ impl TradingSessionStatus {
 
     /// Set `TradingSessionSubID` (tag 625, optional).
     pub fn set_trading_session_sub_id(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v.to_string());
+        self.msg.body_mut().set_field(tags::TRADING_SESSION_SUB_ID, v);
     }
 
     /// `TradingSessionSubID` (tag 625, optional).
@@ -132,7 +131,7 @@ impl TradingSessionStatus {
 
     /// Set `TradSesMethod` (tag 338, optional).
     pub fn set_trad_ses_method(&mut self, v: fields::TradSesMethod) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_METHOD, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_METHOD, v.to_fix());
     }
 
     /// `TradSesMethod` (tag 338, optional). `Err(InvalidFormat)` if the value isn't one
@@ -154,7 +153,7 @@ impl TradingSessionStatus {
 
     /// Set `TradSesMode` (tag 339, optional).
     pub fn set_trad_ses_mode(&mut self, v: fields::TradSesMode) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_MODE, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_MODE, v.to_fix());
     }
 
     /// `TradSesMode` (tag 339, optional). `Err(InvalidFormat)` if the value isn't one
@@ -174,16 +173,14 @@ impl TradingSessionStatus {
 
     // --- UnsolicitedIndicator (tag 325, BOOLEAN, optional) ---
 
-    /// Set `UnsolicitedIndicator` (tag 325, optional); written in FIX `BOOLEAN` format.
+    /// Set `UnsolicitedIndicator` (tag 325, optional).
     pub fn set_unsolicited_indicator(&mut self, v: bool) {
-        self.msg.body_mut().set_field(tags::UNSOLICITED_INDICATOR, convert::format_fix_bool(v));
+        self.msg.body_mut().set_field(tags::UNSOLICITED_INDICATOR, v);
     }
 
-    /// `UnsolicitedIndicator` (tag 325, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `BOOLEAN`.
+    /// `UnsolicitedIndicator` (tag 325, optional).
     pub fn unsolicited_indicator(&self) -> Result<bool, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::UNSOLICITED_INDICATOR)?;
-        convert::parse_fix_bool(&raw, tags::UNSOLICITED_INDICATOR)
+        self.msg.body().get_field::<bool>(tags::UNSOLICITED_INDICATOR)
     }
 
     /// Whether `UnsolicitedIndicator` (tag 325) is set. Presence only: a set but malformed
@@ -196,7 +193,7 @@ impl TradingSessionStatus {
 
     /// Set `TradSesStatus` (tag 340, required).
     pub fn set_trad_ses_status(&mut self, v: fields::TradSesStatus) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_STATUS, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_STATUS, v.to_fix());
     }
 
     /// `TradSesStatus` (tag 340, required). `Err(InvalidFormat)` if the value isn't one
@@ -218,7 +215,7 @@ impl TradingSessionStatus {
 
     /// Set `TradSesStatusRejReason` (tag 567, optional).
     pub fn set_trad_ses_status_rej_reason(&mut self, v: fields::TradSesStatusRejReason) {
-        self.msg.body_mut().set_field(tags::TRAD_SES_STATUS_REJ_REASON, v.to_fix().to_string());
+        self.msg.body_mut().set_field(tags::TRAD_SES_STATUS_REJ_REASON, v.to_fix());
     }
 
     /// `TradSesStatusRejReason` (tag 567, optional). `Err(InvalidFormat)` if the value isn't one
@@ -238,18 +235,14 @@ impl TradingSessionStatus {
 
     // --- TradSesStartTime (tag 341, UTCTIMESTAMP, optional) ---
 
-    /// Set `TradSesStartTime` (tag 341, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TradSesStartTime` (tag 341, optional).
     pub fn set_trad_ses_start_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::TRAD_SES_START_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRAD_SES_START_TIME, v);
     }
 
-    /// `TradSesStartTime` (tag 341, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TradSesStartTime` (tag 341, optional).
     pub fn trad_ses_start_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRAD_SES_START_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRAD_SES_START_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRAD_SES_START_TIME)
     }
 
     /// Whether `TradSesStartTime` (tag 341) is set. Presence only: a set but malformed
@@ -260,18 +253,14 @@ impl TradingSessionStatus {
 
     // --- TradSesOpenTime (tag 342, UTCTIMESTAMP, optional) ---
 
-    /// Set `TradSesOpenTime` (tag 342, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TradSesOpenTime` (tag 342, optional).
     pub fn set_trad_ses_open_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::TRAD_SES_OPEN_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRAD_SES_OPEN_TIME, v);
     }
 
-    /// `TradSesOpenTime` (tag 342, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TradSesOpenTime` (tag 342, optional).
     pub fn trad_ses_open_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRAD_SES_OPEN_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRAD_SES_OPEN_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRAD_SES_OPEN_TIME)
     }
 
     /// Whether `TradSesOpenTime` (tag 342) is set. Presence only: a set but malformed
@@ -282,18 +271,14 @@ impl TradingSessionStatus {
 
     // --- TradSesPreCloseTime (tag 343, UTCTIMESTAMP, optional) ---
 
-    /// Set `TradSesPreCloseTime` (tag 343, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TradSesPreCloseTime` (tag 343, optional).
     pub fn set_trad_ses_pre_close_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::TRAD_SES_PRE_CLOSE_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRAD_SES_PRE_CLOSE_TIME, v);
     }
 
-    /// `TradSesPreCloseTime` (tag 343, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TradSesPreCloseTime` (tag 343, optional).
     pub fn trad_ses_pre_close_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRAD_SES_PRE_CLOSE_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRAD_SES_PRE_CLOSE_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRAD_SES_PRE_CLOSE_TIME)
     }
 
     /// Whether `TradSesPreCloseTime` (tag 343) is set. Presence only: a set but malformed
@@ -304,18 +289,14 @@ impl TradingSessionStatus {
 
     // --- TradSesCloseTime (tag 344, UTCTIMESTAMP, optional) ---
 
-    /// Set `TradSesCloseTime` (tag 344, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TradSesCloseTime` (tag 344, optional).
     pub fn set_trad_ses_close_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::TRAD_SES_CLOSE_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRAD_SES_CLOSE_TIME, v);
     }
 
-    /// `TradSesCloseTime` (tag 344, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TradSesCloseTime` (tag 344, optional).
     pub fn trad_ses_close_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRAD_SES_CLOSE_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRAD_SES_CLOSE_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRAD_SES_CLOSE_TIME)
     }
 
     /// Whether `TradSesCloseTime` (tag 344) is set. Presence only: a set but malformed
@@ -326,18 +307,14 @@ impl TradingSessionStatus {
 
     // --- TradSesEndTime (tag 345, UTCTIMESTAMP, optional) ---
 
-    /// Set `TradSesEndTime` (tag 345, optional); written in FIX `UTCTIMESTAMP` format.
+    /// Set `TradSesEndTime` (tag 345, optional).
     pub fn set_trad_ses_end_time(&mut self, v: DateTime<Utc>) {
-        self.msg
-            .body_mut()
-            .set_field(tags::TRAD_SES_END_TIME, convert::format_fix_utc_timestamp(v));
+        self.msg.body_mut().set_field(tags::TRAD_SES_END_TIME, v);
     }
 
-    /// `TradSesEndTime` (tag 345, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `UTCTIMESTAMP`.
+    /// `TradSesEndTime` (tag 345, optional).
     pub fn trad_ses_end_time(&self) -> Result<DateTime<Utc>, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TRAD_SES_END_TIME)?;
-        convert::parse_fix_utc_timestamp(&raw, tags::TRAD_SES_END_TIME)
+        self.msg.body().get_field::<DateTime<Utc>>(tags::TRAD_SES_END_TIME)
     }
 
     /// Whether `TradSesEndTime` (tag 345) is set. Presence only: a set but malformed
@@ -348,16 +325,14 @@ impl TradingSessionStatus {
 
     // --- TotalVolumeTraded (tag 387, QTY, optional) ---
 
-    /// Set `TotalVolumeTraded` (tag 387, optional); written in FIX `QTY` format.
+    /// Set `TotalVolumeTraded` (tag 387, optional).
     pub fn set_total_volume_traded(&mut self, v: Decimal) {
-        self.msg.body_mut().set_field(tags::TOTAL_VOLUME_TRADED, convert::format_fix_decimal(v));
+        self.msg.body_mut().set_field(tags::TOTAL_VOLUME_TRADED, v);
     }
 
-    /// `TotalVolumeTraded` (tag 387, optional). `Err(InvalidFormat)` unless a valid FIX
-    /// `QTY`.
+    /// `TotalVolumeTraded` (tag 387, optional).
     pub fn total_volume_traded(&self) -> Result<Decimal, FieldError> {
-        let raw = self.msg.body().get_field::<String>(tags::TOTAL_VOLUME_TRADED)?;
-        convert::parse_fix_decimal(&raw, tags::TOTAL_VOLUME_TRADED)
+        self.msg.body().get_field::<Decimal>(tags::TOTAL_VOLUME_TRADED)
     }
 
     /// Whether `TotalVolumeTraded` (tag 387) is set. Presence only: a set but malformed
@@ -370,7 +345,7 @@ impl TradingSessionStatus {
 
     /// Set `Text` (tag 58, optional).
     pub fn set_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::TEXT, v);
     }
 
     /// `Text` (tag 58, optional).
@@ -388,7 +363,7 @@ impl TradingSessionStatus {
 
     /// Set `EncodedTextLen` (tag 354, optional).
     pub fn set_encoded_text_len(&mut self, v: u32) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT_LEN, v);
     }
 
     /// `EncodedTextLen` (tag 354, optional).
@@ -406,7 +381,7 @@ impl TradingSessionStatus {
 
     /// Set `EncodedText` (tag 355, optional).
     pub fn set_encoded_text(&mut self, v: &str) {
-        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v.to_string());
+        self.msg.body_mut().set_field(tags::ENCODED_TEXT, v);
     }
 
     /// `EncodedText` (tag 355, optional).
