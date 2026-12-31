@@ -3,7 +3,7 @@
 // finalize, persist, write).
 
 use super::Session;
-use crate::core::message::{self, Message};
+use crate::core::{Message, wire_display};
 use crate::errors::{BusinessMsgReject, SendError, SessionRejectError};
 use log::{info, warn};
 use std::error::Error;
@@ -220,7 +220,7 @@ impl Session {
         msg.set_body_len();
         msg.set_checksum();
         let wire = msg.to_string();
-        info!("{} outgoing: {}", self.id, message::wire_display(&wire));
+        info!("{} outgoing: {}", self.id, wire_display(&wire));
         wire
     }
 

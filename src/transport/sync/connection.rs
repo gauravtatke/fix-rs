@@ -1,5 +1,4 @@
-use crate::core::message;
-use crate::core::message::Message;
+use crate::core::{Message, seq_num_from_raw, wire_display};
 use crate::session::Session;
 use crate::transport::sync::reader::FixMessageReader;
 use log::{info, warn};
@@ -25,7 +24,7 @@ pub(crate) fn run_connection(
     peer_addr: SocketAddr,
 ) -> Result<(), Box<dyn Error>> {
     while let Ok(msg_str) = reader.read_message() {
-        info!("{} incoming: {}", session_id, message::wire_display(&msg_str));
+        info!("{} incoming: {}", session_id, wire_display(&msg_str));
         let mut session = s_arc.lock().unwrap();
         // Break => session already torn down inside receive_message; stop reading.
         // The tail close_connection logs the close and disconnects (idempotent).
@@ -58,9 +57,8 @@ pub(crate) fn process_inbound_msg(session: &mut Session, msg_str: &str) -> Contr
         Err(reason) => {
             // Well-formed but invalid: Reject it (RefSeqNum from the raw
             // message) and keep the connection alive.
-            let seq_num = message::seq_num_from_raw(msg_str)
-                .and_then(|sq| sq.parse::<u32>().ok())
-                .unwrap_or(0);
+            let seq_num =
+                seq_num_from_raw(msg_str).and_then(|sq| sq.parse::<u32>().ok()).unwrap_or(0);
             info!("{} rejecting invalid message: {}", session.id(), reason);
             session.reject_or_disconnect(seq_num, reason)
         }

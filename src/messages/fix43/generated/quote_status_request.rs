@@ -8,7 +8,7 @@
 #![allow(unused_imports)]
 
 use super::fields;
-use crate::core::message::{FieldMap, Group, Message};
+use crate::core::{FieldMap, Group, Message};
 use crate::errors::{FieldError, TypedError};
 // Tags come from the shared, version-neutral registry (`crate::tags`): a tag number means the
 // same field in every FIX version. MsgType (35) lives in the header.

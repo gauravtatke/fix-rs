@@ -14,7 +14,7 @@
 {% for variant in variants %}
 use super::{{ variant.module }}::{{ variant.name }};
 {% endfor %}
-use crate::core::message::Message;
+use crate::core::Message;
 
 /// A received message, typed by its MsgType (35). Build one with `{{ enum_name }}::from(msg)` and
 /// `match` on it; `Message::from(..)` gives the raw message back.

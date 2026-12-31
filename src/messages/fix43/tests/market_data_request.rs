@@ -7,7 +7,7 @@
 //! nesting — and read back through the group views.
 
 use super::wire_roundtrip;
-use crate::core::message::Message;
+use crate::core::Message;
 use crate::errors::{SessionRejectError, TypedError};
 use crate::messages::fix43::fields::{MdEntryType, SubscriptionRequestType};
 use crate::messages::fix43::market_data_request::MarketDataRequest;

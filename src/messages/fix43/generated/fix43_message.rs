@@ -71,7 +71,7 @@ use super::trade_capture_report::TradeCaptureReport;
 use super::trade_capture_report_request::TradeCaptureReportRequest;
 use super::trading_session_status::TradingSessionStatus;
 use super::trading_session_status_request::TradingSessionStatusRequest;
-use crate::core::message::Message;
+use crate::core::Message;
 
 /// A received message, typed by its MsgType (35). Build one with `Fix43Message::from(msg)` and
 /// `match` on it; `Message::from(..)` gives the raw message back.

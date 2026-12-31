@@ -1,4 +1,4 @@
-use crate::core::message::{self, Message};
+use crate::core::{Message, reverse_session_id_from_raw, wire_display};
 use crate::session::Session;
 use crate::transport::SessionMap;
 use crate::transport::sync::connection;
@@ -56,12 +56,12 @@ fn handle_connection(stream: TcpStream, session_map: SessionMap) -> Result<(), B
 
     // First message must be Logon — used to identify which session this connection belongs to.
     let first_msg_str = fix_msg_reader.read_message()?;
-    let reverse_id = message::reverse_session_id_from_raw(&first_msg_str);
+    let reverse_id = reverse_session_id_from_raw(&first_msg_str);
     let Some(s_arc) = session_map.get(&reverse_id) else {
         info!("No session found for {}, dropping connection from {}", reverse_id, peer_addr);
         return Ok(());
     };
-    info!("{} incoming: {}", reverse_id, message::wire_display(&first_msg_str));
+    info!("{} incoming: {}", reverse_id, wire_display(&first_msg_str));
     // Establish the session from the first (Logon) message under a single lock.
     // On Break the first message failed (malformed, or a fatal/rejected logon) and
     // the session is already disconnected — close out (reusing the same guard, so

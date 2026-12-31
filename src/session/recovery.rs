@@ -2,8 +2,8 @@
 // ResendRequest + the inbound queue (9.7) and SequenceReset (9.8).
 
 use super::{SeqCheck, Session, is_admin_msg_type, is_app_msg_type, is_poss_dup};
+use crate::core::Message;
 use crate::core::dictionary::DataDictionary;
-use crate::core::message::Message;
 use crate::errors::{InboundMsgError, SendError, SessionRejectError};
 use log::{error, info, warn};
 

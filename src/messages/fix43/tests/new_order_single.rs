@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use std::str::FromStr;
 
 use super::{DD, wire_roundtrip};
-use crate::core::message::{Message, SOH};
+use crate::core::{Message, SOH};
 use crate::errors::{SessionRejectError, TypedError};
 use crate::messages::fix43::fields::{
     ExecInst, HandlInst, OrdType, PartyIdSource, PartyRole, Side,

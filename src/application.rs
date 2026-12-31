@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
-use crate::core::message::*;
+use crate::core::Message;
 use crate::errors::{BusinessMsgReject, DonotSend, RejectLogon};
 use crate::session::*;
 

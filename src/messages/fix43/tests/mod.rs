@@ -14,8 +14,8 @@ mod new_order_single;
 
 use std::sync::LazyLock;
 
+use crate::core::Message;
 use crate::core::dictionary::DataDictionary;
-use crate::core::message::Message;
 use crate::errors::SessionRejectError;
 
 static DD: LazyLock<DataDictionary> =

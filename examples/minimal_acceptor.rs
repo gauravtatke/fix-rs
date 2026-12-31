@@ -6,7 +6,7 @@
 //! (see `src/FixConfig.example.toml`):  `cargo run --example minimal_acceptor`
 
 use fix_rs::Application;
-use fix_rs::core::message::Message;
+use fix_rs::core::Message;
 use fix_rs::errors::{BusinessMsgReject, DonotSend, RejectLogon};
 use fix_rs::session::{ConnectionType, SessionId, SessionProperties};
 use fix_rs::transport::sync::acceptor::IoAcceptor;

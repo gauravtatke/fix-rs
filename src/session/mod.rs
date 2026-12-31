@@ -26,8 +26,8 @@ pub use settings::*;
 
 use crate::MessageStore;
 use crate::application::Application;
+use crate::core::Message;
 use crate::core::dictionary::DataDictionary;
-use crate::core::message::Message;
 use crate::session::schedule::SessionSchedule;
 use getset::{CopyGetters, Getters, Setters};
 use state::SessionState;

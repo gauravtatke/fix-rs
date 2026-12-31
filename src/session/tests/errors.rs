@@ -256,7 +256,7 @@ fn test_send_business_msg_reject_builds_35j_for_every_reason() {
 // tests skip (they build Messages directly and use an empty
 // DataDictionary::default(), bypassing from_str + field validation).
 //
-// The wire fixtures below are the same ones exercised in message.rs's parser
+// The wire fixtures below are the same ones exercised in core's parser
 // tests, so their parse outcome (garbled vs. which SessionRejectError) is known.
 
 // A well-formed FIX43 Logon that parses cleanly (MsgSeqNum 0, CompIDs matching

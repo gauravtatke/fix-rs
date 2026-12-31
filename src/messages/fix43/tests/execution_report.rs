@@ -9,7 +9,7 @@ use rust_decimal::Decimal;
 use std::str::FromStr;
 
 use super::wire_roundtrip;
-use crate::core::message::Message;
+use crate::core::Message;
 use crate::errors::{SessionRejectError, TypedError};
 use crate::messages::fix43::execution_report::ExecutionReport;
 use crate::messages::fix43::fields::{ExecType, OrdStatus, Side};

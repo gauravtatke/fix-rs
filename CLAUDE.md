@@ -34,7 +34,8 @@ The package builds **both** a library crate (`fix_rs`, the engine — root is `s
 - Codegen tests incl. the freshness check (committed output == fresh render): `cargo test -p codegen`
 - Naming audit for a dictionary: `cargo run -p codegen -- audit resources/FIX43.xml`
 - Run a single test: `cargo test test_name`
-- Run tests in one module: `cargo test session::tests::recovery::` (session tests live in `src/session/tests/`, one file per area)
+- Run tests in one module: `cargo test session::tests::recovery::` (session and core tests live in
+  `src/session/tests/` and `src/core/tests/`, one file per area)
 - Format (settings in `rustfmt.toml`): `cargo fmt` — the tree is kept `cargo fmt --check` clean.
 
 There is no CI config and no clippy config in this repo.
@@ -43,8 +44,11 @@ There is no CI config and no clippy config in this repo.
 
 Version-neutral core with per-version messages layered on top:
 
-- `core/` — the wire model (`message.rs`: `Message`/`FieldMap`/`Group` + parse/serialize/validate) and the runtime
-  `DataDictionary` (`dictionary.rs`, parses `resources/FIX43.xml`). Both version-neutral.
+- `core/` — version-neutral. The wire model: `message.rs` (`Message`), `field_map.rs` (`FieldMap`/`Group`),
+  `parse.rs` (`parse_str` behind `Message::from_str`, plus the pre-parse raw-string helpers the transport uses),
+  `validate.rs`; and the runtime `DataDictionary` (`dictionary.rs`, parses `resources/FIX43.xml`). `core/mod.rs`
+  re-exports the wire types, so imports are `crate::core::{FieldMap, Group, Message}`. Tests in `core/tests/`,
+  one file per area (incl. `dictionary.rs`).
 - `session/` — the session state machine. `mod.rs` holds the `Session` struct, `SeqCheck` and the `Responder` trait; the
   `impl Session` is split by direction, one block per file: `inbound.rs` (`receive_message` → `route_inbound` →
   `handle_*` per MsgType, `verify_*`/`check_*`, `handle_inbound_error`), `outbound.rs` (`send_app_message`, the `send_*`
@@ -109,7 +113,7 @@ built once via `FromIterator`; each session is independently lockable. `IoAccept
 the `SessionId` from the raw message; `IoInitiator` dials out and auto-reconnects. The shared read/dispatch pump lives in
 `transport/sync/connection.rs`. Invariant: lock a session only per-message dispatch, never across a blocking read.
 
-**Message model (`src/core/message.rs`)**: `Message` = `header` + `body` + `trailer` (each a `FieldMap`). `FieldMap`
+**Message model (`src/core/message.rs` + `field_map.rs`/`parse.rs`/`validate.rs`)**: `Message` = `header` + `body` + `trailer` (each a `FieldMap`). `FieldMap`
 stores fields (tag → raw string) plus nested `Group`s and preserves field order. Typed access is
 `FieldMap::get_field::<T: FromFix>(tag)` / `set_field(tag, impl IntoFix)` (FIX wire format, `convert.rs`); repeating groups use `add_group_instance`/`group_instances`/`body_group*`
 (count auto-managed — fixes the old `set_group`/`add_group` desync).

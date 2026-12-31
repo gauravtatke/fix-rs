@@ -1,4 +1,4 @@
-use crate::core::message::Message;
+use crate::core::Message;
 use crate::errors::SendError;
 use crate::session::{Session, SessionId};
 use std::collections::HashMap;

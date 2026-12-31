@@ -4,7 +4,7 @@
 // they share (verify_*, check_*). Gap recovery lives in recovery.rs.
 
 use super::{SeqCheck, Session, is_admin_msg_type, is_poss_dup};
-use crate::core::message::Message;
+use crate::core::Message;
 use crate::errors::{
     FieldError, InboundMsgError, RejectLogon, SendError, SessionRejectError, StoreError,
 };

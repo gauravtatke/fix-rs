@@ -1,7 +1,7 @@
 //! Hand-written tests for the generated `Logon` facade (`super::super::generated::logon`).
 
 use crate::core::dictionary::DataDictionary;
-use crate::core::message::{Message, SOH};
+use crate::core::{Message, SOH};
 use crate::errors::{FieldError, TypedError};
 use crate::messages::fix43::fields::{EncryptMethod, MsgDirection};
 use crate::messages::fix43::logon::Logon;

@@ -7,7 +7,7 @@
 //! (`NewOrderSingle(NewOrderSingle { .. })`), so the test needs no hand-kept 67-arm match.
 
 use super::wire_roundtrip;
-use crate::core::message::Message;
+use crate::core::Message;
 use crate::messages::fix43::Fix43Message;
 use crate::messages::fix43::fields::{EncryptMethod, PartyIdSource, Side};
 use crate::messages::fix43::logon::Logon;
